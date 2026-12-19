@@ -1,6 +1,7 @@
 // This file is included separately for each engine version
 
 #include <unordered_map>
+#include <algorithm>
 
 namespace GOTHIC_NAMESPACE
 {
@@ -28,9 +29,12 @@ namespace GOTHIC_NAMESPACE
 	// (Nie w trakcie renderu - dodawanie obiektów do świata w środku
 	// rysowania mogłoby namieszać w drzewie BSP.)
 	static void Tsunami_UpdateNpcs();
+	static void Tsunami_UpdateWave();
+	static void Tsunami_StopWave();
 
 	void Game_PreLoop()
 	{
+		Tsunami_UpdateWave();
 		Tsunami_UpdateSurface();
 		Tsunami_UpdateNpcs();
 	}
@@ -268,6 +272,342 @@ namespace GOTHIC_NAMESPACE
 			Tsunami_SurfaceVob->SetPositionWorld(wanted);
 	}
 
+	// ------------------------------------------------------------------
+	// Tsunami, krok 5: fala tsunami.
+	//
+	// Profil wody względem czoła fali (u = odległość przed czołem, w cm):
+	//   h(u) = R * 0.5 * (1 - tanh(u / Lb))      <- "schodek": za falą woda
+	//                                              stoi R wyżej, przed nią sucho
+	//        + A * sech²(u / Lc)                 <- grzbiet na czole (fala samotna)
+	// Czoło idzie z prędkością fali samotnej c = sqrt(g * (h0 + A)).
+	// Boki fali łagodnie opadają (smoothstep), żeby nie była "ucięta".
+	//
+	// Fala startuje TSUNAMI_WAVE_START_DIST przed bohaterem, tam gdzie
+	// patrzy kamera, i idzie w stronę bohatera. Po przejściu 300 m za
+	// bohatera staje, woda stoi 40 s, potem przez 30 s opada i fala znika.
+	//
+	// Ta sama funkcja (Tsunami_WaveHeightAt) zasila fizykę (pływanie),
+	// kamerę (filtr pod wodą), ucieczkę NPC i kształt widocznej siatki.
+	// Siatkę budujemy raz, już obróconą w kierunku ruchu - potem tylko ją
+	// przesuwamy (GD3D11 dobrze znosi ruch obiektu, gorzej zmianę kształtu).
+	//
+	// Jednostki silnika: 1 = 1 cm.
+	// ------------------------------------------------------------------
+	static const float TSUNAMI_WAVE_START_DIST = 40000.0f; // start 400 m przed bohaterem
+	static const float TSUNAMI_WAVE_OVERSHOOT  = 30000.0f; // fala idzie jeszcze 300 m za bohatera
+	static const float TSUNAMI_WAVE_AMPLITUDE  = 700.0f;   // A: grzbiet 7 m ponad wodę za falą
+	static const float TSUNAMI_WAVE_RISE       = 800.0f;   // R: za falą woda 8 m nad poziomem odniesienia
+	static const float TSUNAMI_WAVE_CREST_LEN  = 2500.0f;  // Lc: szerokość grzbietu
+	static const float TSUNAMI_WAVE_BORE_LEN   = 1500.0f;  // Lb: łagodność schodka
+	static const float TSUNAMI_WAVE_WIDTH      = 80000.0f; // szerokość czoła: 800 m
+	static const float TSUNAMI_WAVE_EDGE_FADE  = 10000.0f; // boki opadają na ostatnich 100 m
+	static const float TSUNAMI_WAVE_DEPTH      = 2000.0f;  // h0: "głębokość morza" do wzoru na prędkość
+	static const float TSUNAMI_GRAVITY         = 981.0f;   // g w cm/s²
+	static const float TSUNAMI_WAVE_AHEAD      = 8000.0f;  // siatka sięga 80 m przed czoło (ogon grzbietu)
+	static const float TSUNAMI_WAVE_BEHIND     = 80000.0f; // i 800 m za czoło
+	static const float TSUNAMI_WAVE_HOLD_SECS  = 40.0f;    // woda stoi po przejściu fali
+	static const float TSUNAMI_WAVE_RECEDE_SECS= 30.0f;    // woda opada
+
+	struct TsunamiWave
+	{
+		bool   active    = false;
+		float  originX   = 0.0f, originZ = 0.0f; // punkt startu
+		float  dirX      = 0.0f, dirZ    = 0.0f; // kierunek ruchu (poziomo, długość 1)
+		float  baseY     = 0.0f;                 // poziom odniesienia: tuż pod stopami bohatera przy starcie
+		float  time      = 0.0f;                 // sekundy od startu
+		float  travelEnd = 0.0f;                 // dystans, po którym czoło staje
+		zCVob* vob       = nullptr;              // widoczna siatka fali
+	};
+	static TsunamiWave Tsunami_Wave;
+	static bool Tsunami_WaveRequest = false; // klawisz T wciśnięty - obsłużymy przed renderem
+
+	// Zdejmuje niebieski filtr "pod wodą"; jeśli bohater nurkuje w prawdziwym
+	// morzu, oryginalna logika kamery włączy go z powrotem.
+	static void Tsunami_ResetUnderwaterFX()
+	{
+		if (!zCAICamera::current || !ogame || !ogame->GetGameWorld())
+			return;
+		zCSkyControler* sky = ogame->GetGameWorld()->GetActiveSkyControler();
+		zCAICamera::current->underWater = 0;
+		if (sky)
+			sky->SetUnderwaterFX(0);
+	}
+
+	static float Tsunami_WaveSpeed()
+	{
+		return sqrtf(TSUNAMI_GRAVITY * (TSUNAMI_WAVE_DEPTH + TSUNAMI_WAVE_AMPLITUDE));
+	}
+
+	static float Tsunami_Sech2(float x)
+	{
+		const float c = coshf(x);
+		return 1.0f / (c * c);
+	}
+
+	// Wysokość wody nad poziomem odniesienia w odległości u przed czołem.
+	static float Tsunami_WaveProfile(float u)
+	{
+		const float bore  = TSUNAMI_WAVE_RISE * 0.5f * (1.0f - tanhf(u / TSUNAMI_WAVE_BORE_LEN));
+		const float crest = TSUNAMI_WAVE_AMPLITUDE * Tsunami_Sech2(u / TSUNAMI_WAVE_CREST_LEN);
+		return bore + crest;
+	}
+
+	// 1 w środku czoła, łagodnie do 0 na bokach.
+	static float Tsunami_WaveEdgeFade(float lateral)
+	{
+		const float half = TSUNAMI_WAVE_WIDTH * 0.5f;
+		const float a = fabsf(lateral);
+		if (a >= half)
+			return 0.0f;
+		if (a <= half - TSUNAMI_WAVE_EDGE_FADE)
+			return 1.0f;
+		const float t = (half - a) / TSUNAMI_WAVE_EDGE_FADE;
+		return t * t * (3.0f - 2.0f * t);
+	}
+
+	// Gdzie jest teraz czoło (dystans od punktu startu).
+	static float Tsunami_WaveFront()
+	{
+		return (std::min)(Tsunami_WaveSpeed() * Tsunami_Wave.time, Tsunami_Wave.travelEnd);
+	}
+
+	// O ile woda już opadła (0 dopóki fala idzie i stoi).
+	static float Tsunami_WaveSink()
+	{
+		const float stopTime = Tsunami_Wave.travelEnd / Tsunami_WaveSpeed();
+		const float k = (Tsunami_Wave.time - stopTime - TSUNAMI_WAVE_HOLD_SECS) / TSUNAMI_WAVE_RECEDE_SECS;
+		if (k <= 0.0f)
+			return 0.0f;
+		return (std::min)(k, 1.0f) * (TSUNAMI_WAVE_RISE + TSUNAMI_WAVE_AMPLITUDE + 200.0f);
+	}
+
+	static bool Tsunami_WaveFinished()
+	{
+		const float stopTime = Tsunami_Wave.travelEnd / Tsunami_WaveSpeed();
+		return Tsunami_Wave.time > stopTime + TSUNAMI_WAVE_HOLD_SECS + TSUNAMI_WAVE_RECEDE_SECS;
+	}
+
+	// Poziom wody fali w punkcie (x, z). false = fala tu nie sięga.
+	static bool Tsunami_WaveHeightAt(float x, float z, float& outY)
+	{
+		if (!Tsunami_Wave.active)
+			return false;
+
+		const float dx = x - Tsunami_Wave.originX;
+		const float dz = z - Tsunami_Wave.originZ;
+		const float along   = dx * Tsunami_Wave.dirX + dz * Tsunami_Wave.dirZ;  // wzdłuż ruchu
+		const float lateral = dx * Tsunami_Wave.dirZ - dz * Tsunami_Wave.dirX;  // w bok
+		const float u = along - Tsunami_WaveFront();
+
+		// Dokładnie ten sam zasięg co widoczna siatka.
+		if (u > TSUNAMI_WAVE_AHEAD || u < -TSUNAMI_WAVE_BEHIND)
+			return false;
+
+		const float h = Tsunami_WaveProfile(u) * Tsunami_WaveEdgeFade(lateral);
+		if (h < 5.0f)
+			return false;
+
+		outY = Tsunami_Wave.baseY + h - Tsunami_WaveSink();
+		return true;
+	}
+
+	// Poziom wody w punkcie: ręczna powódź (F10) i fala (T) - wygrywa wyższa.
+	static bool Tsunami_WaterHeightAt(float x, float z, float& outY)
+	{
+		bool has = false;
+		if (Tsunami_FloodOn)
+		{
+			outY = Tsunami_FloodY;
+			has = true;
+		}
+
+		float waveY;
+		if (Tsunami_WaveHeightAt(x, z, waveY) && (!has || waveY > outY))
+		{
+			outY = waveY;
+			has = true;
+		}
+		return has;
+	}
+
+	static bool Tsunami_AnyWater()
+	{
+		return Tsunami_FloodOn || Tsunami_Wave.active;
+	}
+
+	// Poziom, poniżej którego NPC nie są bezpieczni (do wyboru suchego celu).
+	static float Tsunami_DangerLevel()
+	{
+		float level = -1.0e9f;
+		if (Tsunami_FloodOn)
+			level = Tsunami_FloodY;
+		if (Tsunami_Wave.active)
+			level = (std::max)(level, Tsunami_Wave.baseY + TSUNAMI_WAVE_RISE - Tsunami_WaveSink());
+		return level;
+	}
+
+	// Siatka fali: wzdłuż ruchu gęsto przy czole (co 3 m), rzadko za nim
+	// (co 50 m, tam woda jest płaska); w poprzek co 20 m. Wierzchołki są
+	// już obrócone w kierunku ruchu (w lokalnym układzie obiektu bez obrotu).
+	static zCProgMeshProto* Tsunami_BuildWaveVisual(zCMaterial* material, float dirX, float dirZ)
+	{
+		float alongSamples[128];
+		int nu = 0;
+		for (float u = -TSUNAMI_WAVE_BEHIND; u < -6000.0f && nu < 100; u += 5000.0f)
+			alongSamples[nu++] = u;
+		for (float u = -6000.0f; u <= TSUNAMI_WAVE_AHEAD + 1.0f && nu < 128; u += 300.0f)
+			alongSamples[nu++] = u;
+
+		const int   nl   = 41;
+		const float half = TSUNAMI_WAVE_WIDTH * 0.5f;
+		const float step = TSUNAMI_WAVE_WIDTH / (nl - 1);
+
+		// Prawy wektor (prostopadły do ruchu, poziomy) - zgodny z "lateral" w fizyce.
+		const float rightX = dirZ, rightZ = -dirX;
+
+		zCMesh* mesh = new zCMesh();
+		zCVertex** verts = new zCVertex*[nu * nl];
+		for (int i = 0; i < nu; i++)
+		{
+			const float u = alongSamples[i];
+			for (int j = 0; j < nl; j++)
+			{
+				const float lat = -half + j * step;
+				const float h = Tsunami_WaveProfile(u) * Tsunami_WaveEdgeFade(lat);
+				zVEC3 p(dirX * u + rightX * lat, h, dirZ * u + rightZ * lat);
+				verts[i * nl + j] = mesh->AddVertex(p);
+			}
+		}
+
+		for (int i = 0; i + 1 < nu; i++)
+		{
+			for (int j = 0; j + 1 < nl; j++)
+			{
+				zCVertex* a = verts[i * nl + j];
+				zCVertex* b = verts[(i + 1) * nl + j];
+				zCVertex* c = verts[(i + 1) * nl + j + 1];
+				zCVertex* d = verts[i * nl + j + 1];
+
+				// UV w skali ~5 m na powtórzenie tekstury, jak tafla powodzi.
+				const zVEC2 ua(alongSamples[i] / 500.0f,     (j * step) / 500.0f);
+				const zVEC2 ub(alongSamples[i + 1] / 500.0f, (j * step) / 500.0f);
+				const zVEC2 uc(alongSamples[i + 1] / 500.0f, ((j + 1) * step) / 500.0f);
+				const zVEC2 ud(alongSamples[i] / 500.0f,     ((j + 1) * step) / 500.0f);
+
+				zCPolygon* p;
+				if ((p = mesh->AddPoly(a, b, c))) p->SetMapping(ua, ub, uc);
+				if ((p = mesh->AddPoly(a, c, d))) p->SetMapping(ua, uc, ud);
+				if ((p = mesh->AddPoly(a, c, b))) p->SetMapping(ua, uc, ub);
+				if ((p = mesh->AddPoly(a, d, c))) p->SetMapping(ua, ud, uc);
+			}
+		}
+		delete[] verts;
+
+		mesh->SetMaterial(material);
+		mesh->CalcNormals();
+		mesh->CalcBBox3D(FALSE);
+
+		zCProgMeshProto* proto = new zCProgMeshProto();
+		zCProgMeshProto::BuildProgMeshProto(mesh, proto, nullptr, zPM_BUILD_FLAG_NO_LOD);
+		mesh->Release();
+		return proto;
+	}
+
+	static void Tsunami_StopWave()
+	{
+		if (Tsunami_Wave.vob)
+		{
+			if (Tsunami_Wave.vob->homeWorld)
+				Tsunami_Wave.vob->homeWorld->RemoveVob(Tsunami_Wave.vob);
+			Tsunami_Wave.vob->Release();
+			Tsunami_Wave.vob = nullptr;
+		}
+		Tsunami_Wave.active = false;
+	}
+
+	// Start fali: TSUNAMI_WAVE_START_DIST przed bohaterem, w kierunku patrzenia kamery.
+	static void Tsunami_StartWave()
+	{
+		Tsunami_StopWave();
+		if (!ogame || !player || !player->anictrl)
+			return;
+
+		zCWorld* world = ogame->GetGameWorld();
+		Tsunami_FindAnyWaterPoly();
+		if (!world || !Tsunami_SeaMaterial)
+			return;
+
+		// Kierunek patrzenia (poziomo). Bez kamery - kierunek bohatera.
+		zVEC3 look = (zCAICamera::current && zCAICamera::current->camVob)
+			? zCAICamera::current->camVob->GetAtVectorWorld()
+			: player->GetAtVectorWorld();
+		float lx = look[0], lz = look[2];
+		const float len = sqrtf(lx * lx + lz * lz);
+		if (len < 0.001f)
+			return;
+		lx /= len;
+		lz /= len;
+
+		const zVEC3 hero = player->GetPositionWorld();
+		Tsunami_Wave.originX   = hero[0] + lx * TSUNAMI_WAVE_START_DIST;
+		Tsunami_Wave.originZ   = hero[2] + lz * TSUNAMI_WAVE_START_DIST;
+		Tsunami_Wave.dirX      = -lx; // fala idzie na bohatera
+		Tsunami_Wave.dirZ      = -lz;
+		Tsunami_Wave.baseY     = player->anictrl->feetY - 100.0f;
+		Tsunami_Wave.time      = 0.0f;
+		Tsunami_Wave.travelEnd = TSUNAMI_WAVE_START_DIST + TSUNAMI_WAVE_OVERSHOOT;
+
+		zCProgMeshProto* visual = Tsunami_BuildWaveVisual(Tsunami_SeaMaterial, Tsunami_Wave.dirX, Tsunami_Wave.dirZ);
+		zCVob* vob = new zCVob();
+		vob->SetVisual(visual);
+		visual->Release();
+		vob->SetCollDet(FALSE);
+		vob->SetPositionWorld(zVEC3(Tsunami_Wave.originX, Tsunami_Wave.baseY, Tsunami_Wave.originZ));
+		world->AddVob(vob);
+
+		Tsunami_Wave.vob = vob;
+		Tsunami_Wave.active = true;
+	}
+
+	// Co klatkę: czas, położenie siatki, koniec fali.
+	static void Tsunami_UpdateWave()
+	{
+		if (Tsunami_WaveRequest)
+		{
+			Tsunami_WaveRequest = false;
+			if (Tsunami_Wave.active)
+			{
+				Tsunami_StopWave();
+				Tsunami_ResetUnderwaterFX();
+			}
+			else
+				Tsunami_StartWave();
+		}
+
+		if (!Tsunami_Wave.active)
+			return;
+
+		if (ztimer)
+			Tsunami_Wave.time += ztimer->frameTimeFloatSecs;
+
+		if (Tsunami_WaveFinished())
+		{
+			Tsunami_StopWave();
+			Tsunami_ResetUnderwaterFX();
+			return;
+		}
+
+		if (Tsunami_Wave.vob)
+		{
+			const float front = Tsunami_WaveFront();
+			const zVEC3 pos(
+				Tsunami_Wave.originX + Tsunami_Wave.dirX * front,
+				Tsunami_Wave.baseY - Tsunami_WaveSink(),
+				Tsunami_Wave.originZ + Tsunami_Wave.dirZ * front);
+			Tsunami_Wave.vob->SetPositionWorld(pos);
+		}
+	}
+
 	void __fastcall zCCollObjectCharacter_FindFloorWaterCeiling(zCCollObjectCharacter* self, zVEC3 const& pos, zCCollObjectCharacter::zTSpatialState& state);
 	auto Hook_zCCollObjectCharacter_FindFloorWaterCeiling = Union::CreateHook(
 		SIGNATURE_OF(&zCCollObjectCharacter::FindFloorWaterCeiling),
@@ -278,20 +618,22 @@ namespace GOTHIC_NAMESPACE
 	{
 		Hook_zCCollObjectCharacter_FindFloorWaterCeiling(self, pos, state);
 
-		if (!Tsunami_FloodOn)
+		// Poziom wody w tym miejscu: powódź (F10) i/lub fala (T).
+		float waterY;
+		if (!Tsunami_WaterHeightAt(pos[0], pos[2], waterY))
 			return;
 
-		// Woda tylko wtedy, gdy powódź jest nad podłogą i wyżej niż ewentualna woda z mapy.
-		if (Tsunami_FloodY <= state.m_fFloorY)
+		// Woda tylko wtedy, gdy jest nad podłogą i wyżej niż ewentualna woda z mapy.
+		if (waterY <= state.m_fFloorY)
 			return;
-		if (state.m_poWaterPoly && state.m_fWaterY >= Tsunami_FloodY)
+		if (state.m_poWaterPoly && state.m_fWaterY >= waterY)
 			return;
 
 		zCPolygon* waterPoly = state.m_poWaterPoly ? state.m_poWaterPoly : Tsunami_FindAnyWaterPoly();
 		if (!waterPoly)
 			return; // bez wielokąta wody nie ryzykujemy (silnik mógłby go odczytać)
 
-		state.m_fWaterY = Tsunami_FloodY;
+		state.m_fWaterY = waterY;
 		state.m_poWaterPoly = waterPoly;
 		Tsunami_HookCalls++;
 	}
@@ -311,7 +653,7 @@ namespace GOTHIC_NAMESPACE
 	{
 		int result = Hook_zCAICamera_CheckUnderWaterFX(self, edx);
 
-		if (!Tsunami_FloodOn || !self || !self->camVob || !ogame)
+		if (!Tsunami_AnyWater() || !self || !self->camVob || !ogame)
 			return result;
 
 		zCWorld* world = ogame->GetGameWorld();
@@ -319,8 +661,9 @@ namespace GOTHIC_NAMESPACE
 		if (!sky)
 			return result;
 
-		const float camY = self->camVob->GetPositionWorld()[1];
-		const int under = camY < Tsunami_FloodY ? 1 : 0;
+		const zVEC3 cam = self->camVob->GetPositionWorld();
+		float waterY;
+		const int under = (Tsunami_WaterHeightAt(cam[0], cam[2], waterY) && cam[1] < waterY) ? 1 : 0;
 		if (self->underWater != under)
 		{
 			self->underWater = under;
@@ -383,7 +726,7 @@ namespace GOTHIC_NAMESPACE
 			const float crowd = (load != Tsunami_WpLoad.end() ? load->second : 0) * TSUNAMI_WP_CROWD_PENALTY;
 			const float jitter = (rand() / (float)RAND_MAX) * TSUNAMI_WP_RANDOM;
 
-			if (p[1] > Tsunami_FloodY + 50.0f)
+			if (p[1] > Tsunami_DangerLevel() + 50.0f)
 			{
 				const float score = sqrtf(d2) + crowd + jitter;
 				if (!bestDry || score < bestDryScore)
@@ -476,7 +819,7 @@ namespace GOTHIC_NAMESPACE
 		Tsunami_NpcFleeing = 0;
 		Tsunami_NpcOrdersFrame = 0;
 
-		if (!Tsunami_FloodOn || !ogame)
+		if (!Tsunami_AnyWater() || !ogame)
 		{
 			Tsunami_ReleaseNpcs();
 			return;
@@ -531,16 +874,13 @@ namespace GOTHIC_NAMESPACE
 			if (Tsunami_FloodOn && player && player->anictrl)
 				Tsunami_FloodY = player->anictrl->feetY + 300.0f;
 
-			// Po wyłączeniu powodzi zdejmujemy filtr; jeśli bohater nurkuje
-			// w prawdziwym morzu, oryginalna logika kamery włączy go z powrotem.
-			if (!Tsunami_FloodOn && zCAICamera::current && ogame && ogame->GetGameWorld())
-			{
-				zCSkyControler* sky = ogame->GetGameWorld()->GetActiveSkyControler();
-				zCAICamera::current->underWater = 0;
-				if (sky)
-					sky->SetUnderwaterFX(0);
-			}
+			if (!Tsunami_FloodOn)
+				Tsunami_ResetUnderwaterFX();
 		}
+
+		// T - fala tsunami z kierunku, w który patrzy kamera (drugie T ją zatrzymuje).
+		if (zinput->KeyToggled(KEY_T))
+			Tsunami_WaveRequest = true;
 
 		if (Tsunami_FloodOn)
 		{
@@ -594,6 +934,24 @@ namespace GOTHIC_NAMESPACE
 		screen->Print(100, 400, zSTRING(line2));
 		screen->Print(100, 600, zSTRING(line3));
 		screen->Print(100, 800, zSTRING(line4));
+
+		char line5[256];
+		if (Tsunami_Wave.active)
+		{
+			const zVEC3 hero = player->GetPositionWorld();
+			const float dx = hero[0] - Tsunami_Wave.originX, dz = hero[2] - Tsunami_Wave.originZ;
+			const float toHero = (dx * Tsunami_Wave.dirX + dz * Tsunami_Wave.dirZ - Tsunami_WaveFront()) / 100.0f;
+			float waterY = 0.0f;
+			const bool wet = Tsunami_WaveHeightAt(hero[0], hero[2], waterY);
+			snprintf(line5, sizeof(line5),
+				"FALA: %.0f s  predkosc=%.0f m/s  czolo %s %.0f m  woda tutaj=%s%.0f  opadanie=%.0f  | T = stop",
+				Tsunami_Wave.time, Tsunami_WaveSpeed() / 100.0f,
+				toHero > 0 ? "przed toba" : "za toba", fabsf(toHero),
+				wet ? "" : "(brak) ", wet ? waterY : 0.0f, Tsunami_WaveSink());
+		}
+		else
+			snprintf(line5, sizeof(line5), "FALA: brak  | T = fala tsunami z kierunku kamery (400 m)");
+		screen->Print(100, 1000, zSTRING(line5));
 	}
 
 	void Game_Loop()
@@ -635,6 +993,8 @@ namespace GOTHIC_NAMESPACE
 	void LoadBegin()
 	{
 		Tsunami_FloodOn = false;
+		Tsunami_WaveRequest = false;
+		Tsunami_StopWave();
 		Tsunami_NpcLastOrder.clear(); // wskaźniki NPC i waypointów ze starego świata
 		Tsunami_NpcTarget.clear();
 		Tsunami_WpLoad.clear();
