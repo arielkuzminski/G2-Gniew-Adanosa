@@ -1,5 +1,7 @@
 // This file is included separately for each engine version
 
+#include <unordered_map>
+
 namespace GOTHIC_NAMESPACE
 {
 	// NOTE! Callbacks won't be called by default, you need to uncomment
@@ -25,9 +27,12 @@ namespace GOTHIC_NAMESPACE
 	// Przed renderowaniem klatki: tworzenie/przesuwanie tafli wody.
 	// (Nie w trakcie renderu - dodawanie obiektów do świata w środku
 	// rysowania mogłoby namieszać w drzewie BSP.)
+	static void Tsunami_UpdateNpcs();
+
 	void Game_PreLoop()
 	{
 		Tsunami_UpdateSurface();
+		Tsunami_UpdateNpcs();
 	}
 
 	// ------------------------------------------------------------------
@@ -324,6 +329,154 @@ namespace GOTHIC_NAMESPACE
 		return result;
 	}
 
+	// ------------------------------------------------------------------
+	// Tsunami, krok 4: NPC w głębokiej wodzie uciekają na suche miejsce.
+	// Fizyka trzyma NPC przy tafli, ale NPC zajęci czynnością (rozmowa,
+	// kazanie) dalej grają animacje stania - "stoją" w wodzie. Wymuszanie
+	// samej animacji pływania (HackNPCToSwim) przegrywało ze stanem AI:
+	// sekunda migania + dźwięk w pętli, T-pose, powrót do stania.
+	// Dlatego zmieniamy to, CO NPC robi: dostaje stan ZS_FLEETOWP (ucieczka
+	// do waypointu) z celem w najbliższym waypoincie powyżej tafli.
+	// Ruch w wodzie silnik sam zamienia na pływanie (jak u bohatera).
+	// Po wyłączeniu powodzi przywracamy NPC ich zwykłe zajęcia.
+	// ------------------------------------------------------------------
+	static const DWORD TSUNAMI_NPC_RETHINK_MS = 3000; // co ile NPC może dostać nowy cel
+	static std::unordered_map<oCNpc*, DWORD> Tsunami_NpcLastOrder; // NPC, którym daliśmy ucieczkę
+	static int Tsunami_NpcFleeing = 0;     // ilu NPC ucieka (debug)
+	static int Tsunami_NpcOrdersFrame = 0; // ile rozkazów w tej klatce (debug)
+
+	// Najbliższy waypoint, który leży nad poziomem wody (sucho). Jeśli
+	// takiego nie ma w promieniu, bierzemy najwyżej położony w promieniu.
+	static zCWaypoint* Tsunami_FindDryWaypoint(zCWorld* world, const zVEC3& from)
+	{
+		if (!world || !world->wayNet)
+			return nullptr;
+
+		const float maxDist2 = 8000.0f * 8000.0f; // 80 m
+		zCWaypoint* bestDry = nullptr;
+		float bestDryDist2 = 0.0f;
+		zCWaypoint* highest = nullptr;
+
+		for (zCListSort<zCWaypoint>* node = world->wayNet->wplist.next; node; node = node->next)
+		{
+			zCWaypoint* wp = node->data;
+			if (!wp)
+				continue;
+
+			const zVEC3& p = wp->pos;
+			const float dx = p[0] - from[0], dy = p[1] - from[1], dz = p[2] - from[2];
+			const float d2 = dx * dx + dy * dy + dz * dz;
+			if (d2 > maxDist2)
+				continue;
+
+			if (p[1] > Tsunami_FloodY + 50.0f && (!bestDry || d2 < bestDryDist2))
+			{
+				bestDry = wp;
+				bestDryDist2 = d2;
+			}
+			if (!highest || p[1] > highest->pos[1])
+				highest = wp;
+		}
+
+		return bestDry ? bestDry : highest;
+	}
+
+	static bool Tsunami_IsFleeing(oCNpc* npc)
+	{
+		const zSTRING& name = npc->state.curState.name;
+		return npc->state.curState.valid && name.Search("ZS_FLEETOWP", 0) >= 0;
+	}
+
+	static void Tsunami_OrderFlee(oCNpc* npc, zCWorld* world)
+	{
+		zCWaypoint* wp = Tsunami_FindDryWaypoint(world, npc->GetPositionWorld());
+		if (!wp)
+			return;
+
+		npc->wpname = wp->name;   // pole "wp" ze skryptów - cel stanu ZS_FLEETOWP
+		npc->ClearEM();           // przerwij bieżące akcje (rozmowa, animacje)
+		npc->state.StartAIState(zSTRING("ZS_FLEETOWP"), TRUE, 0, 0.0f, FALSE);
+		Tsunami_NpcOrdersFrame++;
+	}
+
+	// Po opadnięciu wody: NPC wracają do swojej rutyny dnia.
+	static void Tsunami_ReleaseNpcs()
+	{
+		if (Tsunami_NpcLastOrder.empty() || !ogame)
+		{
+			Tsunami_NpcLastOrder.clear();
+			return;
+		}
+
+		oCWorld* world = ogame->GetGameWorld();
+		if (world && world->voblist_npcs)
+		{
+			// Iterujemy po liście NPC świata (a nie po naszej mapie), żeby nie
+			// dotykać wskaźników NPC, którzy w międzyczasie zniknęli.
+			for (zCListSort<oCNpc>* node = world->voblist_npcs->next; node; node = node->next)
+			{
+				oCNpc* npc = node->data;
+				if (!npc || !Tsunami_NpcLastOrder.count(npc) || !npc->homeWorld || npc->IsDead())
+					continue;
+				if (Tsunami_IsFleeing(npc))
+				{
+					npc->ClearEM();
+					npc->state.ClearAIState();
+				}
+			}
+		}
+		Tsunami_NpcLastOrder.clear();
+	}
+
+	static void Tsunami_UpdateNpcs()
+	{
+		Tsunami_NpcFleeing = 0;
+		Tsunami_NpcOrdersFrame = 0;
+
+		if (!Tsunami_FloodOn || !ogame)
+		{
+			Tsunami_ReleaseNpcs();
+			return;
+		}
+
+		oCWorld* world = ogame->GetGameWorld();
+		if (!world || !world->voblist_npcs)
+			return;
+
+		const DWORD now = GetTickCount();
+
+		for (zCListSort<oCNpc>* node = world->voblist_npcs->next; node; node = node->next)
+		{
+			oCNpc* npc = node->data;
+			if (!npc || npc == player)
+				continue;
+
+			// NPC daleko od bohatera są zdejmowani ze świata (homeWorld == nullptr),
+			// ale zostają na liście - nie ruszamy ich.
+			if (!npc->homeWorld || npc->IsDead())
+				continue;
+
+			oCAniCtrl_Human* ai = npc->anictrl;
+			if (!ai || !ai->world)
+				continue;
+
+			const bool fleeing = Tsunami_IsFleeing(npc);
+			if (fleeing)
+				Tsunami_NpcFleeing++;
+
+			// Rozkaz tylko dla NPC w głębokiej wodzie, którzy jeszcze nie uciekają.
+			if (ai->waterLevel != 2 || fleeing)
+				continue;
+
+			auto it = Tsunami_NpcLastOrder.find(npc);
+			if (it != Tsunami_NpcLastOrder.end() && now - it->second < TSUNAMI_NPC_RETHINK_MS)
+				continue;
+			Tsunami_NpcLastOrder[npc] = now;
+
+			Tsunami_OrderFlee(npc, world);
+		}
+	}
+
 	static void Tsunami_HandleKeys()
 	{
 		if (!zinput)
@@ -390,9 +543,9 @@ namespace GOTHIC_NAMESPACE
 
 		char line4[256];
 		snprintf(line4, sizeof(line4),
-			"POWODZ: %s  poziom=%.0f  | F10 wl/wyl, PgUp/PgDn +-50  | hook/klatke=%d  wielokat wody mapy: %s",
+			"POWODZ: %s  poziom=%.0f  | F10 wl/wyl, PgUp/PgDn +-50  | hook/klatke=%d  NPC ucieka=%d (rozkazy=%d)  wielokat wody mapy: %s",
 			Tsunami_FloodOn ? "WLACZONA" : "wylaczona", Tsunami_FloodY,
-			Tsunami_HookCallsShown, Tsunami_FindAnyWaterPoly() ? "OK" : "nie znaleziono");
+			Tsunami_HookCallsShown, Tsunami_NpcFleeing, Tsunami_NpcOrdersFrame, Tsunami_FindAnyWaterPoly() ? "OK" : "nie znaleziono");
 
 		screen->Print(100, 200, zSTRING(line1));
 		screen->Print(100, 400, zSTRING(line2));
@@ -439,6 +592,7 @@ namespace GOTHIC_NAMESPACE
 	void LoadBegin()
 	{
 		Tsunami_FloodOn = false;
+		Tsunami_NpcLastOrder.clear(); // wskaźniki NPC ze starego świata
 		Tsunami_DestroySurface();
 		Tsunami_PolyWorld = nullptr;
 		Tsunami_WaterPoly = nullptr;
