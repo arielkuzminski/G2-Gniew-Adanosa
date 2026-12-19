@@ -9,7 +9,7 @@ include(target_add_versioninfo)
 include(generate_ipp_translation_units)
 include(configure_msvc_wine_intellisense)
 
-project(UnionPlugin
+project(Tsunami
 	DESCRIPTION "Union plugin for Gothic Games"
 	VERSION ${PROJECT_VERSION}
 )
