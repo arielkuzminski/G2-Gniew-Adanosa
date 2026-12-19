@@ -345,8 +345,17 @@ namespace GOTHIC_NAMESPACE
 	static int Tsunami_NpcFleeing = 0;     // ilu NPC ucieka (debug)
 	static int Tsunami_NpcOrdersFrame = 0; // ile rozkazów w tej klatce (debug)
 
-	// Najbliższy waypoint, który leży nad poziomem wody (sucho). Jeśli
-	// takiego nie ma w promieniu, bierzemy najwyżej położony w promieniu.
+	// Rozkładanie tłumu: ile NPC wysłaliśmy do każdego waypointu i dokąd
+	// idzie każdy NPC. Bez tego wszyscy z jednej grupy wybierali ten sam
+	// "najbliższy suchy" punkt i stawali jeden w drugim.
+	static std::unordered_map<zCWaypoint*, int>     Tsunami_WpLoad;
+	static std::unordered_map<oCNpc*, zCWaypoint*>  Tsunami_NpcTarget;
+	static const float TSUNAMI_WP_CROWD_PENALTY = 600.0f; // +6 m "odległości" za każdą osobę już w drodze
+	static const float TSUNAMI_WP_RANDOM        = 300.0f; // do 3 m losowości, żeby grupy się rozchodziły
+
+	// Wybiera suchy waypoint (nad poziomem wody) w promieniu 80 m, ważąc
+	// odległość, zatłoczenie i odrobinę losowości. Jeśli suchego nie ma,
+	// bierze najwyżej położony (też z karą za tłok, żeby nie wszyscy w jeden).
 	static zCWaypoint* Tsunami_FindDryWaypoint(zCWorld* world, const zVEC3& from)
 	{
 		if (!world || !world->wayNet)
@@ -354,8 +363,9 @@ namespace GOTHIC_NAMESPACE
 
 		const float maxDist2 = 8000.0f * 8000.0f; // 80 m
 		zCWaypoint* bestDry = nullptr;
-		float bestDryDist2 = 0.0f;
-		zCWaypoint* highest = nullptr;
+		float bestDryScore = 0.0f;
+		zCWaypoint* bestHigh = nullptr;
+		float bestHighScore = 0.0f;
 
 		for (zCListSort<zCWaypoint>* node = world->wayNet->wplist.next; node; node = node->next)
 		{
@@ -369,16 +379,45 @@ namespace GOTHIC_NAMESPACE
 			if (d2 > maxDist2)
 				continue;
 
-			if (p[1] > Tsunami_FloodY + 50.0f && (!bestDry || d2 < bestDryDist2))
+			auto load = Tsunami_WpLoad.find(wp);
+			const float crowd = (load != Tsunami_WpLoad.end() ? load->second : 0) * TSUNAMI_WP_CROWD_PENALTY;
+			const float jitter = (rand() / (float)RAND_MAX) * TSUNAMI_WP_RANDOM;
+
+			if (p[1] > Tsunami_FloodY + 50.0f)
 			{
-				bestDry = wp;
-				bestDryDist2 = d2;
+				const float score = sqrtf(d2) + crowd + jitter;
+				if (!bestDry || score < bestDryScore)
+				{
+					bestDry = wp;
+					bestDryScore = score;
+				}
 			}
-			if (!highest || p[1] > highest->pos[1])
-				highest = wp;
+			else
+			{
+				// zalany: im wyżej, tym lepiej
+				const float score = -p[1] + crowd + jitter;
+				if (!bestHigh || score < bestHighScore)
+				{
+					bestHigh = wp;
+					bestHighScore = score;
+				}
+			}
 		}
 
-		return bestDry ? bestDry : highest;
+		return bestDry ? bestDry : bestHigh;
+	}
+
+	static void Tsunami_AssignTarget(oCNpc* npc, zCWaypoint* wp)
+	{
+		auto old = Tsunami_NpcTarget.find(npc);
+		if (old != Tsunami_NpcTarget.end() && old->second)
+		{
+			auto load = Tsunami_WpLoad.find(old->second);
+			if (load != Tsunami_WpLoad.end() && --load->second <= 0)
+				Tsunami_WpLoad.erase(load);
+		}
+		Tsunami_NpcTarget[npc] = wp;
+		Tsunami_WpLoad[wp]++;
 	}
 
 	static bool Tsunami_IsFleeing(oCNpc* npc)
@@ -393,6 +432,7 @@ namespace GOTHIC_NAMESPACE
 		if (!wp)
 			return;
 
+		Tsunami_AssignTarget(npc, wp);
 		npc->wpname = wp->name;   // pole "wp" ze skryptów - cel stanu ZS_FLEETOWP
 		npc->ClearEM();           // przerwij bieżące akcje (rozmowa, animacje)
 		npc->state.StartAIState(zSTRING("ZS_FLEETOWP"), TRUE, 0, 0.0f, FALSE);
@@ -402,6 +442,9 @@ namespace GOTHIC_NAMESPACE
 	// Po opadnięciu wody: NPC wracają do swojej rutyny dnia.
 	static void Tsunami_ReleaseNpcs()
 	{
+		Tsunami_WpLoad.clear();
+		Tsunami_NpcTarget.clear();
+
 		if (Tsunami_NpcLastOrder.empty() || !ogame)
 		{
 			Tsunami_NpcLastOrder.clear();
@@ -592,7 +635,9 @@ namespace GOTHIC_NAMESPACE
 	void LoadBegin()
 	{
 		Tsunami_FloodOn = false;
-		Tsunami_NpcLastOrder.clear(); // wskaźniki NPC ze starego świata
+		Tsunami_NpcLastOrder.clear(); // wskaźniki NPC i waypointów ze starego świata
+		Tsunami_NpcTarget.clear();
+		Tsunami_WpLoad.clear();
 		Tsunami_DestroySurface();
 		Tsunami_PolyWorld = nullptr;
 		Tsunami_WaterPoly = nullptr;
