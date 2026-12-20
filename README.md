@@ -154,8 +154,10 @@ Całość jest w jednym pliku: [`src/Plugin.ipp`](src/Plugin.ipp).
 
 - [ ] Utonięcia i obrażenia od uderzenia fali
 - [ ] Cofnięcie się morza tuż przed nadejściem fali
-- [ ] Symulacja płytkiej wody zamiast sztywnego profilu fali
 - [ ] Menu ustawień w grze
+- [ ] Symulacja płytkiej wody zamiast sztywnego profilu fali
+
+Pełna lista pomysłów jest w [**ROADMAP.md**](ROADMAP.md).
 
 ## Licencja
 
