@@ -10,6 +10,7 @@ Plugin [Union](https://gitlab.com/union-framework) dla *Gothic II: Noc Kruka*
 ![Union](https://img.shields.io/badge/Union-1.0m-2f6f9f?style=for-the-badge)
 ![C++](https://img.shields.io/badge/C%2B%2B-MSVC_x86-00599c?style=for-the-badge&logo=cplusplus&logoColor=white)
 ![Wersja](https://img.shields.io/badge/wersja-0.1.0-3c9a5f?style=for-the-badge)
+![Licencja](https://img.shields.io/badge/licencja-MIT-blue?style=for-the-badge)
 
 <img src="docs/screenshots/khorinis-pod-woda.jpg" alt="Całe Khorinis pod wodą, widok ze wzgórza" width="100%">
 
@@ -155,6 +156,10 @@ Całość jest w jednym pliku: [`src/Plugin.ipp`](src/Plugin.ipp).
 - [ ] Cofnięcie się morza tuż przed nadejściem fali
 - [ ] Symulacja płytkiej wody zamiast sztywnego profilu fali
 - [ ] Menu ustawień w grze
+
+## Licencja
+
+Kod moda jest na licencji [MIT](LICENSE): możesz go używać, zmieniać i rozpowszechniać, także we własnych modach, pod warunkiem zachowania informacji o autorze. Biblioteki w `dependencies/` mają własne licencje. Gothic II jest własnością THQ Nordic, a mod nie zawiera żadnych plików z gry.
 
 ## Podziękowania
 
