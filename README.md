@@ -9,7 +9,7 @@ Plugin [Union](https://gitlab.com/union-framework) dla *Gothic II: Noc Kruka*
 ![Gothic II NotR](https://img.shields.io/badge/Gothic_II-Noc_Kruka_2.6-8b5a2b?style=for-the-badge)
 ![Union](https://img.shields.io/badge/Union-1.0m-2f6f9f?style=for-the-badge)
 ![C++](https://img.shields.io/badge/C%2B%2B-MSVC_x86-00599c?style=for-the-badge&logo=cplusplus&logoColor=white)
-![Status](https://img.shields.io/badge/status-grywalne-3c9a5f?style=for-the-badge)
+![Wersja](https://img.shields.io/badge/wersja-0.1.0-3c9a5f?style=for-the-badge)
 
 <img src="docs/screenshots/khorinis-pod-woda.jpg" alt="Całe Khorinis pod wodą, widok ze wzgórza" width="100%">
 
@@ -111,7 +111,7 @@ Podczas przypływu NPC dalej uciekają coraz wyżej i rozkładają się na róż
 - zalecany jest renderer [GD3D11](https://github.com/Kirides/GD3D11), bo na nim mod był testowany.
 
 **Kroki:**
-1. Zbuduj `Tsunami.vdf` (patrz niżej) albo pobierz go z zakładki *Releases*, jeśli jest tam gotowe wydanie.
+1. Pobierz `Tsunami.vdf` z [najnowszego wydania](https://github.com/arielkuzminski/G2-Gniew-Adanosa/releases/latest) albo zbuduj go sam (patrz niżej).
 2. Wrzuć plik do folderu `Data` w katalogu gry.
 3. Uruchom grę przez `System\Gothic2.exe`, wczytaj zapis w Khorinis i naciśnij <kbd>T</kbd>.
 
@@ -173,6 +173,6 @@ Całość jest w jednym pliku: [`src/Plugin.ipp`](src/Plugin.ipp).
 - **The wave.** It always comes from the sea side. It is an 8 m bore with a 7 m crest moving at about 8 m/s. After it passes, the water keeps rising (default 1 m per 10 s) up to level 5000, holds there, and then recedes to sea level.
 - **NPC panic.** Each NPC spots the wave at a random 100–250 m and reacts in one of four ways: 50% flee to high ground, 25% panic blindly, 15% kneel and pray to Innos, 10% freeze and point at it. Guards raise the alarm. Only original voices and animations are used.
 - **Keys:** <kbd>T</kbd> start/stop, <kbd>F11</kbd> Tsunami/Tide mode, <kbd>Num ±</kbd> rise rate, <kbd>F10</kbd> manual flood, <kbd>PgUp</kbd>/<kbd>PgDn</kbd> adjust its level, <kbd>F9</kbd> debug overlay.
-- **Install:** put `Tsunami.vdf` into the game's `Data` folder. Union 1.0m is required. Avoid non-ASCII characters in the game path.
+- **Install:** download `Tsunami.vdf` from Releases and put it into the game's `Data` folder. Union 1.0m is required. Avoid non-ASCII characters in the game path.
 
 </details>
