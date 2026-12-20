@@ -35,26 +35,26 @@ Pomysł zrodził się z modów CLEO do *GTA San Andreas*, w których poziom morz
 
 ## Galeria
 
-<img src="docs/screenshots/fala-nadchodzi.jpg" alt="Ściana wody nadciąga od wyjścia z portu, mieszczanie uciekają" width="100%">
+<img src="docs/screenshots/fala-nadchodzi.jpg" alt="Czoło fali tsunami 11 metrów od nabrzeża, mieszczanie uciekają" width="100%">
 
-<p align="center"><sub><i>Nadchodzi. Nad wyjściem z portu wyrasta ściana wody, 143 m od nabrzeża. Mieszczanie już ją zauważyli i biegną w głąb miasta.</i></sub></p>
+<p align="center"><sub><i>Czoło fali 11 m od nabrzeża. Woda zalewa już skrzynie przy molo, a mieszczanie uciekają w głąb miasta.</i></sub></p>
 
 <table>
   <tr>
     <td><img src="docs/screenshots/port-przed-fala.jpg" alt="Port przed falą"></td>
-    <td><img src="docs/screenshots/zalane-uliczki.jpg" alt="Zalane uliczki dzielnicy portowej"></td>
+    <td><img src="docs/screenshots/fala-na-horyzoncie.jpg" alt="Fala na horyzoncie nad wyjściem z portu"></td>
   </tr>
   <tr>
     <td align="center"><sub>Cisza przed burzą: molo w porcie, skąd nadejdzie fala</sub></td>
-    <td align="center"><sub>Woda wdziera się w uliczki dzielnicy portowej</sub></td>
+    <td align="center"><sub>Nad wyjściem z portu wyrasta ściana wody, mieszczanie już ją widzą</sub></td>
   </tr>
   <tr>
+    <td><img src="docs/screenshots/zalane-uliczki.jpg" alt="Zalane uliczki dzielnicy portowej"></td>
     <td><img src="docs/screenshots/mieszczanie-plywaja.jpg" alt="Mieszczanie płyną z bohaterem"></td>
-    <td><img src="docs/screenshots/plywanie-w-miescie.jpg" alt="Pływanie nad zatopionym miastem"></td>
   </tr>
   <tr>
+    <td align="center"><sub>Woda wdziera się w uliczki dzielnicy portowej</sub></td>
     <td align="center"><sub>Mieszczanie płyną na najbliższy suchy ląd</sub></td>
-    <td align="center"><sub>Pod powierzchnią zostało całe miasto</sub></td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/miasto-z-dachu.jpg" alt="Zalane miasto widziane z dachu"></td>
