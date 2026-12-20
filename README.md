@@ -1,167 +1,174 @@
-# Introduction
+<div align="center">
 
-This project serves as a starting point for creating a union plugin for the following Gothic games:
-- [Gothic I](https://gothic.fandom.com/wiki/Gothic_1)
-- [Gothic Sequel](https://gothic.fandom.com/wiki/Gothic_Sequel)
-- [Gothic II](https://en.wikipedia.org/wiki/Gothic_II)
-- [Gothic II Night of The Raven](https://en.wikipedia.org/wiki/Gothic_II:_Night_of_the_Raven).
+# 🌊 Gniew Adanosa
 
-It provides a preconfigured base code designed to simplify the development process and help you focus on building new features for your plugin.
+**Tsunami i powódź w Khorinis: prawdziwa woda, pływający NPC i panika na ulicach.**
 
-# Requirements
+Plugin [Union](https://gitlab.com/union-framework) dla *Gothic II: Noc Kruka*
 
-Before you start making your own plugin, you need to install some software first, here's a full list of things that you'll need to install to be able to build the union plugin:
-- [git](https://git-scm.com/) **Required** for version control and to clone the project repository
-- [CMake](https://cmake.org/) **Required** for command-line and Linux builds; optional when using Visual Studio's bundled CMake
-- [Visual Studio](https://visualstudio.microsoft.com/pl/) **Required on Windows** for compiling the plugin using the MSVC toolset
-	(make sure to install **C++ Workload** and **CMake Tools for Visual Studio**)
+![Gothic II NotR](https://img.shields.io/badge/Gothic_II-Noc_Kruka_2.6-8b5a2b?style=for-the-badge)
+![Union](https://img.shields.io/badge/Union-1.0m-2f6f9f?style=for-the-badge)
+![C++](https://img.shields.io/badge/C%2B%2B-MSVC_x86-00599c?style=for-the-badge&logo=cplusplus&logoColor=white)
+![Status](https://img.shields.io/badge/status-grywalne-3c9a5f?style=for-the-badge)
 
-Linux builds additionally require:
-- [mstorsjo/msvc-wine](https://github.com/mstorsjo/msvc-wine) with the x86 MSVC and Windows SDK files installed
-- [Ninja](https://ninja-build.org/)
-- [Wine](https://www.winehq.org/)
-- Clang/`clang-cl` for VS Code IntelliSense
+<img src="docs/screenshots/kazanie-vatrasa.jpg" alt="Kazanie Vatrasa na zalanym placu świątynnym" width="100%">
 
-The Union plugin still uses the real MSVC toolset on Linux through msvc-wine.
-Alternative toolchains such as MinGW are not used.
+<sub><i>„Ale tam, gdzie stanął Adanos, ani Innos, ani Beliar nie mieli żadnej władzy.” Vatras głosi dalej, a woda sięga już pasa.</i></sub>
 
-# Fetching the source code
+</div>
 
-1. Make sure to clone the your project repository recursively (to fetch all of the [git submodules](https://git-scm.com/book/en/v2/Git-Tools-Submodules)).  
-2. You can achieve this by typing this command in your terminal: 
-```git 
-git clone --recursive URL_TO_YOUR_REPO
-```
+---
 
-# Configuration
+## O modzie
 
-The plugin template contains special file called `CMakeUserConfigPresets.json`  
-in which you can manully specify the variables for your own needs.  
+Adanos raz już zatopił Jharkendar razem z całą cywilizacją Budowniczych. **Gniew Adanosa** pokazuje, co by było, gdyby zrobił to drugi raz, tym razem z Khorinis.
 
-Linux users should set the root of their msvc-wine installation in the
-`msvc-wine-config` preset:
+Od strony morza nadciąga fala tsunami. Przetacza się przez port, a za nią poziom wody rośnie, aż zatopi całe miasto. Potem woda stoi, w końcu opada do morza i zostawia po sobie chaos.
 
-```json
-{
-  "name": "msvc-wine-config",
-  "hidden": true,
-  "cacheVariables": {
-    "MSVC_WINE_ROOT": "$env{HOME}/my_msvc/opt/msvc"
-  }
-}
-```
+To nie jest atrapa ani przesuwana tekstura. Plugin podmienia poziom wody w silniku ZenGin, więc:
 
-Change only the value when msvc-wine is installed elsewhere. Use an absolute
-path or `$env{HOME}`; CMake presets do not expand `~`. The selected directory
-must contain `bin/x86`, `VC/Tools/MSVC`, and `Windows Kits/10`.
+- **fizyka jest prawdziwa**: bohater i NPC brodzą, pływają i nurkują tam, gdzie sięga woda;
+- **widać wodę**: po świecie płynie siatka fali, a za nią tafla przypływu;
+- **NPC reagują**: widzą nadchodzącą falę, krzyczą, uciekają na wyżej położone miejsca, modlą się albo stoją jak wryci.
 
-**NOTE!** By default this file is tracked via git, but it shouldn't be, to not track it,  
-type this command in root repo dir:  
+Pomysł zrodził się z modów CLEO do *GTA San Andreas*, w których poziom morza podnosi się nad całym światem.
+
+## Galeria
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/port-przed-fala.jpg" alt="Port przed falą"></td>
+    <td><img src="docs/screenshots/zalane-uliczki.jpg" alt="Zalane uliczki dzielnicy portowej"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Cisza przed burzą: molo w porcie, skąd nadejdzie fala</sub></td>
+    <td align="center"><sub>Woda wdziera się w uliczki dzielnicy portowej</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/mieszczanie-plywaja.jpg" alt="Mieszczanie płyną z bohaterem"></td>
+    <td><img src="docs/screenshots/plywanie-w-miescie.jpg" alt="Pływanie nad zatopionym miastem"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Mieszczanie płyną na najbliższy suchy ląd</sub></td>
+    <td align="center"><sub>Pod powierzchnią zostało całe miasto</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/miasto-z-dachu.jpg" alt="Zalane miasto widziane z dachu"></td>
+    <td><img src="docs/screenshots/po-fali.jpg" alt="Miasto po przejściu fali"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Jedyne bezpieczne miejsce: dachy</sub></td>
+    <td align="center"><sub>Po fali: na wodzie dryfują dachy i przedmioty</sub></td>
+  </tr>
+</table>
+
+## Co robi mod
+
+### 🌊 Fala tsunami
+- Fala zawsze nadchodzi **od strony morza**. Plugin sam wyszukuje powierzchnię oceanu w promieniu 1,5 km, a kierunek kamery nie ma znaczenia.
+- Profil fali składa się ze stopnia wody (8 m) i grzbietu (7 m). Fala porusza się z prędkością fali na płytkiej wodzie, zmniejszoną o połowę (około 8 m/s, czyli ~29 km/h).
+- Czoło fali startuje 400 m od bohatera. Gdy Cię minie, woda za nim od razu zaczyna rosnąć, bez żadnego przeskoku w obrazie.
+
+### 🏙️ Przypływ
+- Woda podnosi się stopniowo aż do poziomu **5000** (ok. 57 m nad morzem), stoi 20 s, a potem opada do naturalnego poziomu morza.
+- Tempo przypływu ustawiasz klawiszami: stoi, 1 m / 60 s, 1 m / 30 s, **1 m / 10 s** (domyślne) albo 1 m / 5 s.
+- Są dwa tryby: **Tsunami** (fala, potem przypływ) i **Przypływ** (sam przypływ, bez fali).
+
+### 😱 Panika
+Każdy NPC widzi falę z innej odległości, losowo od 100 do 250 m, i reaguje po swojemu:
+
+| Reakcja | Szansa | Co robi |
+|---|---|---|
+| 🏃 Ucieczka | 50% | biegnie na najbliższe wyżej położone miejsce, krzyczy *„Cholera! Trzeba uciekać!”* |
+| 😵 Ślepa panika | 25% | biega bez celu, wzywa pomoc i straż |
+| 🙏 Modlitwa | 15% | klęka i modli się do Innosa |
+| 🫵 Osłupienie | 10% | stoi jak wryty, patrzy na falę i pokazuje ją palcem |
+
+Strażnicy i paladyni w większości **podnoszą alarm**, zanim sami uciekną. Używane są wyłącznie oryginalne głosy i animacje z gry.
+
+Podczas przypływu NPC dalej uciekają coraz wyżej i rozkładają się na różne miejsca, zamiast tłoczyć się w jednym punkcie. Kowal i cieśla porzucają robotę. Ktoś, kto akurat z Tobą rozmawia, najpierw kończy rozmowę.
+
+## Sterowanie
+
+| Klawisz | Działanie |
+|---|---|
+| <kbd>T</kbd> | start / stop wydarzenia (fali albo przypływu) |
+| <kbd>F11</kbd> | zmiana trybu: Tsunami ↔ Przypływ (gdy nic się nie dzieje) |
+| <kbd>Num +</kbd> / <kbd>Num −</kbd> | tempo przypływu |
+| <kbd>F10</kbd> | ręczna powódź 3 m nad stopami bohatera / wyłączenie |
+| <kbd>PgUp</kbd> / <kbd>PgDn</kbd> | ręczna powódź: poziom ±50 cm |
+| <kbd>F9</kbd> | pokaż / ukryj podgląd diagnostyczny |
+
+## Instalacja
+
+**Wymagania:**
+- *Gothic II: Noc Kruka* w wersji 2.6;
+- [Union](https://gitlab.com/union-framework) 1.0m;
+- zalecany jest renderer [GD3D11](https://github.com/Kirides/GD3D11), bo na nim mod był testowany.
+
+**Kroki:**
+1. Zbuduj `Tsunami.vdf` (patrz niżej) albo pobierz go z zakładki *Releases*, jeśli jest tam gotowe wydanie.
+2. Wrzuć plik do folderu `Data` w katalogu gry.
+3. Uruchom grę przez `System\Gothic2.exe`, wczytaj zapis w Khorinis i naciśnij <kbd>T</kbd>.
+
+> [!WARNING]
+> **Union nie znosi znaków spoza ASCII w ścieżce do gry.** Na przykład myślnik „—” w nazwie folderu kończy się błędem *Union Fatal*. Jeśli Twoja ścieżka ma takie znaki, zmień nazwę folderu albo uruchamiaj grę przez dowiązanie (`mklink /J C:\G2 "D:\Gry\Gothic 2 — kopia"`).
+
+## Budowanie ze źródeł
+
+Potrzebne są Visual Studio 2022 z pakietem **Desktop development with C++** oraz CMake Tools.
+
 ```bash
-git update-index --assume-unchanged CMakeUserConfigPresets.json
+git clone --recursive https://github.com/arielkuzminski/Gniew-Adanosa.git
+cd Gniew-Adanosa
+cmake --preset G2A-Release
+cmake --build out/build/G2A-Release
+# wynik: out/build/G2A-Release/vdf/Tsunami.vdf
 ```
 
-Core plugin configuration is located in **REPO_ROOT/CMakeLists.txt**.  
-Some of the common things that you should propably change are:
-- **project name** (this is also setting the name of your plugin dll)  
-	default value is **UnionPlugin**
-- **project version**  
-	default value is **1.0.0.0**
+Na Windowsie możesz też użyć `build.bat`. Najpierw popraw w nim ścieżkę do folderu `Data` swojej gry.
 
-# Building on Windows
+## Jak to działa
 
-Follow the steps below to compile the plugin:
+Dla ciekawskich i dla tych, którzy chcą robić podobne mody.
 
-## Step 1: Open the Project in Visual Studio
+| Element | Rozwiązanie |
+|---|---|
+| Fizyka wody | hook `zCCollObjectCharacter::FindFloorWaterCeiling` podmienia `m_fWaterY` na poziom fali lub powodzi w danym punkcie, a jako `m_poWaterPoly` podaje prawdziwy wielokąt morza z mapy |
+| Efekt pod wodą | hook `zCAICamera::CheckUnderWaterFX` włącza filtr, gdy kamera jest pod poziomem wody |
+| Wygląd fali | siatka `zCProgMeshProto` zbudowana raz z profilu `R·½(1 − tanh(u/L)) + A·sech²(u/L)` i tylko przesuwana co klatkę |
+| Tafla przypływu | siatka 16 × 16 pól po 60 m, która podąża za bohaterem. GD3D11 nie rysuje obiektu dodanego w trakcie gry, jeśli jego punkt zaczepienia jest dalej niż 300 m od kamery, dlatego cała widoczna woda trzyma się blisko bohatera |
+| Poziom morza | najczęstsza wysokość wielokątów z materiałem morza; w Khorinis to −725 |
+| Ucieczka NPC | stan AI `ZS_FLEETOWP` do suchego waypointu powyżej przewidywanego poziomu wody, z karą za tłok, żeby NPC nie stłoczyli się w jednym miejscu |
+| Panika | wiadomości `oCMsgConversation` (SVM `$ALARM`, `$RUNAWAY`, `$HELP`…), animacje `T_ALARM`, `T_POINT`, stan `ZS_PRAY_INNOS` |
+| Tryb chodu | gdy woda opadnie spod stóp, plugin przywraca zwykły chód zamiast brodzenia |
 
-1. Navigate to the root directory of your repository.
-2. Right-click on the folder's content (without selecting any files or subfolders).
-3. Select **Open with Visual Studio** from the context menu.
+Całość jest w jednym pliku: [`src/Plugin.ipp`](src/Plugin.ipp).
 
-## Step 2: Choose a Configuration
+## Plany
 
-1. In Visual Studio, locate the Solution Configurations dropdown menu in the top toolbar.
-2. Select the desired configuration for your build
+- [ ] Utonięcia i obrażenia od uderzenia fali
+- [ ] Cofnięcie się morza tuż przed nadejściem fali
+- [ ] Symulacja płytkiej wody zamiast sztywnego profilu fali
+- [ ] Menu ustawień w grze
 
-## Step 3: Pick the Startup Project
+## Podziękowania
 
-1. In Visual Studio, locate the Solution Startup Item dropdown menu in the top toolbar.
-2. Select your plugin from dropdown list
+- [Union Framework](https://gitlab.com/union-framework): `union-api` i `gothic-api`;
+- [Patrix9999/union-plugin-template](https://github.com/Patrix9999/union-plugin-template): szablon projektu (oryginalne README jest w [`docs/UNION_PLUGIN_TEMPLATE.md`](docs/UNION_PLUGIN_TEMPLATE.md));
+- Piranha Bytes za Gothica, a Adanosowi za cierpliwość, która właśnie się skończyła.
 
-### Step 4: Build the plugin
+---
 
-1. Once everything is configured, click **Build Solution** (or press **Ctrl+Shift+B**).
-2. If you've configured everything correctly, the build process should complete successfully.
+<details>
+<summary><b>🇬🇧 English summary</b></summary>
 
-# Building on Linux
+**Wrath of Adanos** is a Union plugin for *Gothic II: Night of the Raven* (2.6). It sends a tsunami into Khorinis and then floods the whole city.
 
-After installing msvc-wine and setting `MSVC_WINE_ROOT`, configure and build
-the preset matching the desired game and build type:
+- **Real water.** The plugin overrides the engine's water height, so the hero and NPCs actually wade, swim and dive. Nothing is faked with a texture.
+- **The wave.** It always comes from the sea side. It is an 8 m bore with a 7 m crest moving at about 8 m/s. After it passes, the water keeps rising (default 1 m per 10 s) up to level 5000, holds there, and then recedes to sea level.
+- **NPC panic.** Each NPC spots the wave at a random 100–250 m and reacts in one of four ways: 50% flee to high ground, 25% panic blindly, 15% kneel and pray to Innos, 10% freeze and point at it. Guards raise the alarm. Only original voices and animations are used.
+- **Keys:** <kbd>T</kbd> start/stop, <kbd>F11</kbd> Tsunami/Tide mode, <kbd>Num ±</kbd> rise rate, <kbd>F10</kbd> manual flood, <kbd>PgUp</kbd>/<kbd>PgDn</kbd> adjust its level, <kbd>F9</kbd> debug overlay.
+- **Install:** put `Tsunami.vdf` into the game's `Data` folder. Union 1.0m is required. Avoid non-ASCII characters in the game path.
 
-```bash
-cmake --fresh --preset G2A-Release-msvc-wine
-cmake --build --preset G2A-Release-msvc-wine
-```
-
-Available Linux presets follow the same `G1`, `G1A`, `G2`, `G2A`, and `MP`
-plus `Debug` or `Release` naming as the Windows presets, with
-`-msvc-wine` appended. For example:
-
-```text
-G1-Debug-msvc-wine
-G1-Release-msvc-wine
-G2A-Release-msvc-wine
-MP-Release-msvc-wine
-```
-
-Use MP only when the plugin supports all four engines. The Linux build creates
-a 32-bit Windows DLL and packages the VDF in `out/build/PRESET_NAME/vdf/`.
-`GothicVDFS.exe` runs through Wine automatically on Linux.
-
-## VS Code IntelliSense on Linux
-
-The repository includes configurations for Microsoft C/C++ and clangd.
-Configuring a Linux preset generates `compile_commands.json` and selects that
-preset for IntelliSense automatically. The current `.ipp` sources receive
-editor-only compilation entries with the matching Gothic engine context;
-these entries do not add objects to normal plugin builds.
-
-The C/C++ extension automatically selects the `Linux` configuration on Linux
-and the `Win32` configuration on Windows. Windows uses the CMake Tools
-configuration provider instead of the Linux compilation database. A root
-symlink left by Linux is harmless on Windows and remains available when the
-workspace is opened on Linux again.
-
-After configuring for the first time or changing presets, run
-**C/C++: Reset IntelliSense Database** and **Developer: Reload Window** in VS
-Code. Open `src/Plugin.ipp` and run **C/C++: Log Diagnostics** to verify that
-the active translation unit contains the MSVC, Windows SDK, Gothic API, and
-Union API include paths.
-
-# Plugin installation
-
-Once the plugin has been compiled successfully, you can tell the game to load it during startup by placing it in `Game/System/autorun` subdirectory.  
-
-To do that copy the plugin:  
-**from**: `REPO_ROOT/out/build/YOUR_CONFIGURATION/YOUR_PROJECT_NAME.dll`  
-**to**: `GAME_ROOT/System/autorun/`
-
-You also need to copy `UnionAPI.dll` into `Game/System`.
-
-You can also create a symbolic link for your dll in `Game/System/autorun` subdirectory, that way you won't be forced to copy the plugin dll each time while you compile a new version of your plugin.  
-On Windows you can use [Link Shell Extension](https://schinagl.priv.at/nt/hardlinkshellext/linkshellextension.html) that allows you to create symlinks from file context menu.
-
-Alternatively you can just copy `UnionPlugin.vdf` into `Game/Data` directory.  
-This will work, because `UnionPlugin.vdf` already constains `UnionAPI.dll` inside of it.
-
-# Publishing plugin
-
-This project provides [github action](https://github.com/features/actions) for compiling and releasing a new version of your plugin via github.  
-
-Before you publish a new release, make sure to set a new version in **CMakeLists.txt**, and document your changes in **CHANGELOG.md** file. I recommend updating your changelog file regularly during the development of your plugin, to not forget about adding this later.
-
-To publish a new version of your plugin you just need to create a new [github release](https://github.com/Patrix9999/union-plugin-template/releases).  
-**YOU MUST NAME YOUR RELEASE** using following versioning schema: `major.minor.[patch].[tweak]`, e.g: `1.0`.  
-Alternatively you can also trigger the pipeline manually, this can be useful for beta versions of your plugins.
-
-And that's it, when plugin will be built successfully it will automatically be added as release asset to the newest release. By default CI/CD script is using the **MP-Release** configuration, depending on your plugin requirements you might want to change this, to match your plugin supported platform(s).
+</details>
