@@ -76,6 +76,7 @@ struct TsunamiSweOutput
 	std::vector<float> interior;      // sucha komórka: poziom wody "w budynku" (najwyższe lustro w promieniu ~12 m), -1e9 = brak
 	std::vector<float> renderSurface; // dla renderera: lustro, a pod dachem poziom wody w środku
 	std::vector<float> renderDepth;   // dla renderera: głębokość; spokojna woda z mapy = 0 (rysuje ją gra)
+	std::vector<uint8_t> renderLayer; // dla renderera: 0 = na zewnątrz, 1 = w budynku (nie łączyć siatką tych dwóch)
 	std::vector<float> velX;          // prędkość wody w środku komórki (cm/s)
 	std::vector<float> velZ;
 	float maxDepth     = 0.0f;  // największa głębokość w całej siatce
@@ -159,6 +160,7 @@ public:
 			o.interior.assign(n, -1.0e9f);
 			o.renderSurface.assign(n, 0.0f);
 			o.renderDepth.assign(n, 0.0f);
+			o.renderLayer.assign(n, 0);
 			o.velX.assign(n, 0.0f);
 			o.velZ.assign(n, 0.0f);
 		}
@@ -604,6 +606,7 @@ private:
 			const float di = dd[i];
 			const float s = b[i] + di;
 			o.renderSurface[i] = s;
+			o.renderLayer[i] = 0;
 			if (hasIndoor)
 			{
 				float& cur = indoor[i];
@@ -651,6 +654,7 @@ private:
 			{
 				o.renderSurface[i] = in;
 				o.renderDepth[i] = in - fl[i];
+				o.renderLayer[i] = 1;
 				renderCells++;
 				interiorCells++;
 			}

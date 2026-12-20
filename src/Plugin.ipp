@@ -1887,14 +1887,19 @@ namespace GOTHIC_NAMESPACE
 		return Tsunami_SimRunning() || Tsunami_GdxWaterDrawn();
 	}
 
+	// GD3D11 bez warstw (API v1) odrzuca v2 kodem BAD_VERSION - wtedy dalej v1.
+	static bool Tsunami_GdxWaterV1Only = false;
+
 	static void Tsunami_GdxWaterSet(const float* surface, const float* depth, const float* velX, const float* velZ,
-		int width, int height, float originX, float originZ, float cell, const char* source)
+		int width, int height, float originX, float originZ, float cell, const char* source,
+		const unsigned char* layer = nullptr)
 	{
 		TsunamiGdxWater& g = Tsunami_GdxWater;
 		if (!g.set)
 			return;
 		GDX_DynamicWaterDesc d = {};
-		d.version   = GDX_DYNAMIC_WATER_VERSION;
+		d.version   = Tsunami_GdxWaterV1Only ? 1u : GDX_DYNAMIC_WATER_VERSION;
+		d.layer     = layer; // v2: 0 = na zewnątrz, 1 = w budynku (renderer nie łączy ich siatką)
 		d.flags     = GDX_DYNWATER_FLAG_OCEAN;
 		d.originX   = originX;
 		d.originZ   = originZ;
@@ -1911,6 +1916,12 @@ namespace GOTHIC_NAMESPACE
 		d.uvScale   = 0.0f;
 		const auto t0 = std::chrono::steady_clock::now();
 		g.lastCode = g.set(&d);
+		if (g.lastCode == GDX_DYNWATER_BAD_VERSION && !Tsunami_GdxWaterV1Only)
+		{
+			Tsunami_GdxWaterV1Only = true;
+			d.version = 1u;
+			g.lastCode = g.set(&d);
+		}
 		g.setMs = Tsunami_SimElapsedMs(t0);
 		g.active = g.lastCode == GDX_DYNWATER_OK;
 		g.sets++;
@@ -2466,7 +2477,8 @@ namespace GOTHIC_NAMESPACE
 		{
 			if (const TsunamiSweOutput* o = Tsunami_SimOutput())
 				Tsunami_GdxWaterSet(o->renderSurface.data(), o->renderDepth.data(), o->velX.data(), o->velZ.data(),
-					Tsunami_Swe.nx, Tsunami_Swe.nz, Tsunami_Swe.originX, Tsunami_Swe.originZ, Tsunami_Swe.cell, "symulacja");
+					Tsunami_Swe.nx, Tsunami_Swe.nz, Tsunami_Swe.originX, Tsunami_Swe.originZ, Tsunami_Swe.cell, "symulacja",
+					o->renderLayer.size() == o->renderDepth.size() ? o->renderLayer.data() : nullptr);
 			S.newFrame = false;
 		}
 

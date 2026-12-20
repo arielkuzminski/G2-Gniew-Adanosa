@@ -3,7 +3,7 @@
 // Plain C, no GD3D11 headers needed: copy this file into the plugin.
 #include <windows.h>
 
-#define GDX_DYNAMIC_WATER_VERSION 1u
+#define GDX_DYNAMIC_WATER_VERSION 2u   // 1 is still accepted (no layer field)
 
 #define GDX_DYNWATER_FLAG_OCEAN 0x1u   // ocean look (MT_Ocean shading, FFT detail when the sea is simulated); else lake
 
@@ -27,6 +27,8 @@ typedef struct GDX_DynamicWaterDesc {
     void* material;           // optional zCMaterial* whose texture the surface uses; null = the frame's sea/lake texture
     float foamScale;          // 0 = default (1); scales the flow/steepness foam
     float uvScale;            // 0 = default; texture repeats per world cm (1/800 by default)
+    // version >= 2
+    const unsigned char* layer;   // optional (null = all 0): width*height, 0 = outdoor, 1 = interior (under a roof)
 } GDX_DynamicWaterDesc;
 #pragma pack( pop )
 
