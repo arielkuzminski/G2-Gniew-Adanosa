@@ -123,8 +123,8 @@ Podczas przypływu NPC dalej uciekają coraz wyżej i rozkładają się na róż
 Potrzebne są Visual Studio 2022 z pakietem **Desktop development with C++** oraz CMake Tools.
 
 ```bash
-git clone --recursive https://github.com/arielkuzminski/Gniew-Adanosa.git
-cd Gniew-Adanosa
+git clone --recursive https://github.com/arielkuzminski/G2-Gniew-Adanosa.git
+cd G2-Gniew-Adanosa
 cmake --preset G2A-Release
 cmake --build out/build/G2A-Release
 # wynik: out/build/G2A-Release/vdf/Tsunami.vdf
