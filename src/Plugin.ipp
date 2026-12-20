@@ -27,6 +27,9 @@ namespace GOTHIC_NAMESPACE
 
 	static void Tsunami_UpdateSurface();
 	static void Tsunami_UpdateFloaters();
+	static void Tsunami_UpdateStorm();
+	static void Tsunami_StormRelease(bool sky);
+	static void Tsunami_StormSaveBegin();
 	static void Tsunami_ParkFloaters();
 
 	// Przed renderowaniem klatki: tworzenie/przesuwanie tafli wody.
@@ -45,6 +48,7 @@ namespace GOTHIC_NAMESPACE
 		Tsunami_UpdateWave();
 		Tsunami_UpdateSurface();
 		Tsunami_UpdateFloaters();
+		Tsunami_UpdateStorm();
 		Tsunami_UpdateNpcs();
 		Tsunami_FixStuckWalkModes();
 	}
@@ -1321,6 +1325,235 @@ namespace GOTHIC_NAMESPACE
 		}
 	}
 
+	// ------------------------------------------------------------------
+	// Gniew Adanosa: burza. Gdy nadciąga fala, zrywa się burza z deszczem
+	// i piorunami, wiatr wieje w stronę lądu, niebo ciemnieje, a morze się
+	// wzburza; w czasie powodzi pada i mgła ogranicza widoczność. Gdy woda
+	// opada, wszystko płynnie wraca do ustawień gracza.
+	//  - Deszcz i pioruny: kontroler nieba Gothica (rainFX). GD3D11 sam
+	//    wzburza morze przy deszczu (stan 2) i burzy z piorunami (stan 3).
+	//  - Słońce, mgła, wiatr, skos deszczu, symulacja oceanu: Settings API
+	//    GD3D11 (eksporty ddraw.dll). Zmiany nie trafiają do ini, chyba że
+	//    gracz kliknie Save w menu F11 w trakcie burzy.
+	// ------------------------------------------------------------------
+	struct TsunamiGdxApi
+	{
+		bool tried = false, ok = false;
+		DWORD (__cdecl* getIndex)(const char*) = nullptr;
+		float (__cdecl* getFloat)(DWORD) = nullptr;
+		DWORD (__cdecl* setFloat)(DWORD, float) = nullptr;
+		DWORD (__cdecl* getDword)(DWORD) = nullptr;
+		DWORD (__cdecl* setDword)(DWORD, DWORD) = nullptr;
+	};
+	static TsunamiGdxApi Tsunami_Gdx;
+
+	static bool Tsunami_GdxReady()
+	{
+		if (!Tsunami_Gdx.tried)
+		{
+			Tsunami_Gdx.tried = true;
+			if (HMODULE m = GetModuleHandleA("ddraw.dll"))
+			{
+				Tsunami_Gdx.getIndex = (DWORD (__cdecl*)(const char*))GetProcAddress(m, "GDX_Settings_GetKeyIndex");
+				Tsunami_Gdx.getFloat = (float (__cdecl*)(DWORD))GetProcAddress(m, "GDX_Settings_GetFloatIndexed");
+				Tsunami_Gdx.setFloat = (DWORD (__cdecl*)(DWORD, float))GetProcAddress(m, "GDX_Settings_SetFloatIndexed");
+				Tsunami_Gdx.getDword = (DWORD (__cdecl*)(DWORD))GetProcAddress(m, "GDX_Settings_GetDwordIndexed");
+				Tsunami_Gdx.setDword = (DWORD (__cdecl*)(DWORD, DWORD))GetProcAddress(m, "GDX_Settings_SetDwordIndexed");
+				Tsunami_Gdx.ok = Tsunami_Gdx.getIndex && Tsunami_Gdx.getFloat && Tsunami_Gdx.setFloat
+					&& Tsunami_Gdx.getDword && Tsunami_Gdx.setDword;
+			}
+		}
+		return Tsunami_Gdx.ok;
+	}
+
+	struct TsunamiGdxFloat
+	{
+		const char* key;
+		DWORD idx  = 0xFFFFFFFFu;
+		float orig = 0.0f;
+		float last = 0.0f;
+	};
+	enum { GF_SUN, GF_FOG, GF_RAIN_VX, GF_RAIN_VZ, GF_WIND, GF_COUNT };
+	static TsunamiGdxFloat Tsunami_GdxF[GF_COUNT] = {
+		{ "SunLightStrength" }, { "FogGlobalDensity" }, { "RainGlobalVelocity.x" }, { "RainGlobalVelocity.z" }, { "WaterWindAngle" } };
+	static DWORD Tsunami_GdxSimIdx  = 0xFFFFFFFFu;
+	static DWORD Tsunami_GdxSimOrig = 0;
+	static bool  Tsunami_GdxSimSet  = false;
+	static bool  Tsunami_GdxSaved   = false; // pierwotne wartości zapamiętane
+
+	static void Tsunami_GdxSet(int i, float v)
+	{
+		TsunamiGdxFloat& f = Tsunami_GdxF[i];
+		if (f.idx == 0xFFFFFFFFu)
+			return;
+		if (fabsf(v - f.last) <= fabsf(f.orig) * 0.002f + 1.0e-9f)
+			return; // bez zmian - nie zasypujemy kolejki GD3D11
+		Tsunami_Gdx.setFloat(f.idx, v);
+		f.last = v;
+	}
+
+	static void Tsunami_GdxSaveOriginals()
+	{
+		if (Tsunami_GdxSaved || !Tsunami_GdxReady())
+			return;
+		for (TsunamiGdxFloat& f : Tsunami_GdxF)
+		{
+			f.idx = Tsunami_Gdx.getIndex(f.key);
+			if (f.idx != 0xFFFFFFFFu)
+				f.orig = f.last = Tsunami_Gdx.getFloat(f.idx);
+		}
+		Tsunami_GdxSimIdx = Tsunami_Gdx.getIndex("WaterSimulation");
+		Tsunami_GdxSimSet = false;
+		if (Tsunami_GdxSimIdx != 0xFFFFFFFFu)
+		{
+			// Wzburzone morze (fale FFT) tylko z symulacją oceanu - włączamy ją
+			// na czas burzy, jeśli gracz jej nie ma.
+			Tsunami_GdxSimOrig = Tsunami_Gdx.getDword(Tsunami_GdxSimIdx);
+			if (Tsunami_GdxSimOrig == 0)
+			{
+				Tsunami_Gdx.setDword(Tsunami_GdxSimIdx, 2);
+				Tsunami_GdxSimSet = true;
+			}
+		}
+		Tsunami_GdxSaved = true;
+	}
+
+	static void Tsunami_GdxRestore()
+	{
+		if (!Tsunami_GdxSaved)
+			return;
+		for (TsunamiGdxFloat& f : Tsunami_GdxF)
+			if (f.idx != 0xFFFFFFFFu)
+			{
+				Tsunami_Gdx.setFloat(f.idx, f.orig);
+				f.last = f.orig;
+			}
+		if (Tsunami_GdxSimSet)
+			Tsunami_Gdx.setDword(Tsunami_GdxSimIdx, Tsunami_GdxSimOrig);
+		Tsunami_GdxSimSet = false;
+		Tsunami_GdxSaved = false;
+	}
+
+	// Kontroler nieba Gothica: deszcz to okno czasu [timeStartRain, timeStopRain]
+	// (ułamki doby); siła rośnie przez pierwsze 20% okna (ProcessRainFX).
+	// Co klatkę ustawiamy okno tak, by siła deszczu = burza.
+	static bool  Tsunami_SkyControlled    = false;
+	static float Tsunami_SkyOrigStart     = 0.0f;
+	static float Tsunami_SkyOrigStop      = 0.0f;
+	static int   Tsunami_SkyOrigLightning = 0;
+	static int   Tsunami_SkyOrigWeather   = 0;
+
+	static float Tsunami_Storm = 0.0f; // 0..1: deszcz, pioruny, ciemne niebo, wiatr
+	static float Tsunami_Fog   = 0.0f; // 0..1: gęsta mgła powodzi
+
+	static zCSkyControler_Outdoor* Tsunami_GetSky()
+	{
+		zCWorld* world = ogame ? ogame->GetGameWorld() : nullptr;
+		return world ? zDYNAMIC_CAST<zCSkyControler_Outdoor>(world->skyControlerOutdoor) : nullptr;
+	}
+
+	static void Tsunami_SkyRestore(zCSkyControler_Outdoor* sky)
+	{
+		if (!Tsunami_SkyControlled || !sky)
+			return;
+		sky->rainFX.timeStartRain = Tsunami_SkyOrigStart;
+		sky->rainFX.timeStopRain = Tsunami_SkyOrigStop;
+		sky->rainFX.renderLightning = Tsunami_SkyOrigLightning;
+		sky->m_enuWeather = (zTWeather)Tsunami_SkyOrigWeather;
+	}
+
+	// Koniec burzy (lub wczytanie gry): wszystko na ustawienia gracza.
+	static void Tsunami_StormRelease(bool sky)
+	{
+		if (sky)
+			Tsunami_SkyRestore(Tsunami_GetSky());
+		Tsunami_SkyControlled = false;
+		Tsunami_GdxRestore();
+		Tsunami_Storm = 0.0f;
+		Tsunami_Fog = 0.0f;
+	}
+
+	// Zapis gry w trakcie burzy: w zapisie niebo ma mieć zwykłą pogodę
+	// (następna klatka i tak ustawi burzę z powrotem).
+	static void Tsunami_StormSaveBegin()
+	{
+		Tsunami_SkyRestore(Tsunami_GetSky());
+	}
+
+	static void Tsunami_UpdateStorm()
+	{
+		if (!ogame || !ztimer)
+			return;
+		const float dt = (std::min)(ztimer->frameTimeFloatSecs, 0.1f);
+
+		// Cele: burza od chwili, gdy rusza fala (albo przypływ), do opadania
+		// wody; mgła w czasie powodzi. Ręczna powódź (F10) bez burzy.
+		const bool wave    = Tsunami_Wave.active && !Tsunami_Wave.converted;
+		const bool event   = Tsunami_FloodOn && Tsunami_FloodPhase != FLOOD_MANUAL;
+		const bool receding = event && Tsunami_FloodPhase == FLOOD_RECEDING;
+		float stormTarget = 0.0f, fogTarget = 0.0f;
+		if (wave)
+		{
+			stormTarget = 1.0f;
+			fogTarget = 0.15f; // fala ma być widać
+		}
+		if (event)
+		{
+			stormTarget = (std::max)(stormTarget, receding ? 0.35f : 1.0f);
+			fogTarget = (std::max)(fogTarget, receding ? 0.4f : 1.0f);
+		}
+
+		// Narastanie ~12 s (mgła ~20 s), wyciszanie ~45 s (mgła ~60 s).
+		Tsunami_Storm = stormTarget > Tsunami_Storm
+			? (std::min)(stormTarget, Tsunami_Storm + dt / 12.0f)
+			: (std::max)(stormTarget, Tsunami_Storm - dt / 45.0f);
+		Tsunami_Fog = fogTarget > Tsunami_Fog
+			? (std::min)(fogTarget, Tsunami_Fog + dt / 20.0f)
+			: (std::max)(fogTarget, Tsunami_Fog - dt / 60.0f);
+
+		if (Tsunami_Storm <= 0.0f && Tsunami_Fog <= 0.0f)
+		{
+			if (Tsunami_SkyControlled || Tsunami_GdxSaved)
+				Tsunami_StormRelease(true);
+			return;
+		}
+
+		// Deszcz i pioruny Gothica.
+		if (zCSkyControler_Outdoor* sky = Tsunami_GetSky())
+		{
+			if (!Tsunami_SkyControlled)
+			{
+				Tsunami_SkyOrigStart = sky->rainFX.timeStartRain;
+				Tsunami_SkyOrigStop = sky->rainFX.timeStopRain;
+				Tsunami_SkyOrigLightning = sky->rainFX.renderLightning;
+				Tsunami_SkyOrigWeather = sky->m_enuWeather;
+				Tsunami_SkyControlled = true;
+			}
+			const float window = 0.04f;
+			const float pos = (std::min)((std::max)(Tsunami_Storm * 0.2f, 0.0005f), 0.2f);
+			sky->m_enuWeather = zTWEATHER_RAIN;
+			sky->rainFX.timeStartRain = sky->masterTime - pos * window;
+			sky->rainFX.timeStopRain = sky->masterTime + (1.0f - pos) * window;
+			sky->rainFX.renderLightning = Tsunami_Storm > 0.55f ? 1 : 0;
+		}
+
+		// GD3D11: ciemniejsze słońce, mgła, wiatr i deszcz w stronę lądu.
+		Tsunami_GdxSaveOriginals();
+		if (Tsunami_GdxSaved)
+		{
+			Tsunami_GdxSet(GF_SUN, Tsunami_GdxF[GF_SUN].orig * (1.0f - 0.6f * Tsunami_Storm));
+			Tsunami_GdxSet(GF_FOG, Tsunami_GdxF[GF_FOG].orig * (1.0f + 4.0f * Tsunami_Fog));
+			const float len = sqrtf(Tsunami_Wave.dirX * Tsunami_Wave.dirX + Tsunami_Wave.dirZ * Tsunami_Wave.dirZ);
+			if (len > 0.5f)
+			{
+				const float wx = Tsunami_Wave.dirX / len, wz = Tsunami_Wave.dirZ / len; // kierunek fali = w stronę lądu
+				Tsunami_GdxSet(GF_RAIN_VX, Tsunami_GdxF[GF_RAIN_VX].orig + wx * 900.0f * Tsunami_Storm);
+				Tsunami_GdxSet(GF_RAIN_VZ, Tsunami_GdxF[GF_RAIN_VZ].orig + wz * 900.0f * Tsunami_Storm);
+				Tsunami_GdxSet(GF_WIND, atan2f(wz, wx) * 57.29578f); // GD3D11: x = cos, z = sin
+			}
+		}
+	}
+
 	// Ciemna woda: GD3D11 rysuje nasze siatki jak zwykłe obiekty i całą
 	// siatkę oświetla jednym kolorem - światłem wielokąta "pod" punktem
 	// zaczepienia (zCVob::groundPoly, liczony w CalcGroundPoly promieniem
@@ -2242,11 +2475,12 @@ namespace GOTHIC_NAMESPACE
 
 		char line6[256];
 		snprintf(line6, sizeof(line6),
-			"TRYB (F11) = %s  | T = %s  | przyplyw (num +/-) = %s  | faza=%s  morze=%.0f%s",
+			"TRYB (F11) = %s  | T = %s  | przyplyw (num +/-) = %s  | faza=%s  morze=%.0f%s  | burza=%.2f mgla=%.2f%s",
 			Tsunami_Mode == MODE_TSUNAMI ? "TSUNAMI + przyplyw do 5000" : "PRZYPLYW do 5000",
 			Tsunami_EventRunning() ? "stop" : "start",
 			TSUNAMI_RISE_RATES[Tsunami_RiseIdx].label,
-			Tsunami_FloodPhaseName(), Tsunami_SeaLevel, Tsunami_SeaLevelKnown ? "" : "?");
+			Tsunami_FloodPhaseName(), Tsunami_SeaLevel, Tsunami_SeaLevelKnown ? "" : "?",
+			Tsunami_Storm, Tsunami_Fog, Tsunami_GdxReady() ? "" : " (bez GD3D11)");
 		screen->Print(100, 1200, zSTRING(line6));
 
 		char line7[256];
@@ -2288,6 +2522,7 @@ namespace GOTHIC_NAMESPACE
 	{
 		// W zapisie przedmioty mają stać na swoich miejscach (powodzi zapis nie pamięta).
 		Tsunami_ParkFloaters();
+		Tsunami_StormSaveBegin();
 
 	}
 
@@ -2317,6 +2552,7 @@ namespace GOTHIC_NAMESPACE
 		Tsunami_Floaters.clear(); // obiekty starego świata - nie ruszamy ich
 		Tsunami_FloaterGround.clear();
 		Tsunami_FloatersScanned = false;
+		Tsunami_StormRelease(false); // niebo przyjdzie z zapisu; ustawienia GD3D11 przywracamy
 		Tsunami_FloodFromWave = false;
 		Tsunami_SetEventSpawnRange(false);
 		Tsunami_DestroySurface();
