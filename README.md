@@ -11,9 +11,9 @@ Plugin [Union](https://gitlab.com/union-framework) dla *Gothic II: Noc Kruka*
 ![C++](https://img.shields.io/badge/C%2B%2B-MSVC_x86-00599c?style=for-the-badge&logo=cplusplus&logoColor=white)
 ![Status](https://img.shields.io/badge/status-grywalne-3c9a5f?style=for-the-badge)
 
-<img src="docs/screenshots/kazanie-vatrasa.jpg" alt="Kazanie Vatrasa na zalanym placu świątynnym" width="100%">
+<img src="docs/screenshots/khorinis-pod-woda.jpg" alt="Całe Khorinis pod wodą, widok ze wzgórza" width="100%">
 
-<sub><i>„Ale tam, gdzie stanął Adanos, ani Innos, ani Beliar nie mieli żadnej władzy.” Vatras głosi dalej, a woda sięga już pasa.</i></sub>
+<sub><i>Szczyt powodzi. Nad wodę wystają już tylko sztandary i dachy, a w oddali maszty statku paladynów.</i></sub>
 
 </div>
 
@@ -61,10 +61,6 @@ Pomysł zrodził się z modów CLEO do *GTA San Andreas*, w których poziom morz
     <td align="center"><sub>Po fali: na wodzie dryfują dachy i przedmioty</sub></td>
   </tr>
 </table>
-
-<img src="docs/screenshots/khorinis-pod-woda.jpg" alt="Całe Khorinis pod wodą, widok ze wzgórza" width="100%">
-
-<p align="center"><sub><i>Szczyt powodzi. Nad wodę wystają już tylko sztandary i dachy, a w oddali maszty statku paladynów.</i></sub></p>
 
 ## Co robi mod
 
