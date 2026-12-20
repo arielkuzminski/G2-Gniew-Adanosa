@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.21)
 set(CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake/")
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
-set(PROJECT_VERSION "1.0.0.0" CACHE STRING "Project version")
+set(PROJECT_VERSION "0.1.0.0" CACHE STRING "Project version")
 
 include(target_add_versioninfo)
 include(generate_ipp_translation_units)
