@@ -1,7 +1,9 @@
 // This file is included separately for each engine version
 
 #include <unordered_map>
+#include <unordered_set>
 #include <algorithm>
+#include <vector>
 
 namespace GOTHIC_NAMESPACE
 {
@@ -24,6 +26,8 @@ namespace GOTHIC_NAMESPACE
 	}
 
 	static void Tsunami_UpdateSurface();
+	static void Tsunami_UpdateFloaters();
+	static void Tsunami_ParkFloaters();
 
 	// Przed renderowaniem klatki: tworzenie/przesuwanie tafli wody.
 	// (Nie w trakcie renderu - dodawanie obiektów do świata w środku
@@ -40,6 +44,7 @@ namespace GOTHIC_NAMESPACE
 		Tsunami_UpdateRise();
 		Tsunami_UpdateWave();
 		Tsunami_UpdateSurface();
+		Tsunami_UpdateFloaters();
 		Tsunami_UpdateNpcs();
 		Tsunami_FixStuckWalkModes();
 	}
@@ -108,11 +113,13 @@ namespace GOTHIC_NAMESPACE
 	static float Tsunami_FloodStartY    = 0.0f; // poziom startu - zapas, gdy nie znamy poziomu morza
 
 	static void Tsunami_ResetUnderwaterFX();
+	static bool Tsunami_FloodFromWave = false; // trwająca powódź to woda niesiona przez tsunami
 
 	// Ręczna powódź (F10): stoi na danym poziomie.
 	static void Tsunami_StartManualFlood(float level)
 	{
 		Tsunami_FloodOn = true;
+		Tsunami_FloodFromWave = false;
 		Tsunami_FloodY = level;
 		Tsunami_FloodStartY = level;
 		Tsunami_FloodPhase = FLOOD_MANUAL;
@@ -124,6 +131,7 @@ namespace GOTHIC_NAMESPACE
 	static void Tsunami_StartFloodEvent(float level, float peak, bool rise, float hold, float recede)
 	{
 		Tsunami_FloodOn = true;
+		Tsunami_FloodFromWave = false; // fala ustawia to sama po przejęciu wody
 		Tsunami_FloodY = level;
 		Tsunami_FloodStartY = level;
 		Tsunami_FloodPeakY = peak;
@@ -179,6 +187,7 @@ namespace GOTHIC_NAMESPACE
 			{
 				// Woda wróciła do morza - koniec powodzi.
 				Tsunami_FloodOn = false;
+				Tsunami_FloodFromWave = false;
 				Tsunami_FloodPhase = FLOOD_MANUAL;
 				Tsunami_ResetUnderwaterFX();
 			}
@@ -419,6 +428,7 @@ namespace GOTHIC_NAMESPACE
 			zCProgMeshProto* visual = Tsunami_BuildSurfaceVisual(Tsunami_SeaMaterial);
 
 			zCVob* vob = new zCVob();
+			Tsunami_SurfaceVob = vob; // od razu: hook CalcGroundPoly musi go rozpoznać już przy AddVob
 			vob->SetVisual(visual);
 			visual->Release(); // vob trzyma własną referencję
 			vob->SetCollDet(FALSE);
@@ -427,7 +437,6 @@ namespace GOTHIC_NAMESPACE
 			Tsunami_SurfaceZ = Tsunami_Snap(heroPos[2]);
 			vob->SetPositionWorld(zVEC3(Tsunami_SurfaceX, behind ? by : Tsunami_FloodY, Tsunami_SurfaceZ));
 			world->AddVob(vob);
-			Tsunami_SurfaceVob = vob;
 			Tsunami_SurfaceRotated = false;
 		}
 
@@ -878,13 +887,13 @@ namespace GOTHIC_NAMESPACE
 
 		zCProgMeshProto* visual = Tsunami_BuildWaveVisual(Tsunami_SeaMaterial, Tsunami_Wave.dirX, Tsunami_Wave.dirZ);
 		zCVob* vob = new zCVob();
+		Tsunami_Wave.vob = vob; // od razu: hook CalcGroundPoly musi go rozpoznać już przy AddVob
 		vob->SetVisual(visual);
 		visual->Release();
 		vob->SetCollDet(FALSE);
 		vob->SetPositionWorld(zVEC3(Tsunami_Wave.originX, Tsunami_Wave.baseY, Tsunami_Wave.originZ));
 		world->AddVob(vob);
 
-		Tsunami_Wave.vob = vob;
 		Tsunami_Wave.active = true;
 	}
 
@@ -897,6 +906,7 @@ namespace GOTHIC_NAMESPACE
 	{
 		Tsunami_StopWave();
 		Tsunami_FloodOn = false;
+		Tsunami_FloodFromWave = false;
 		Tsunami_FloodPhase = FLOOD_MANUAL;
 		Tsunami_ResetUnderwaterFX();
 	}
@@ -972,6 +982,7 @@ namespace GOTHIC_NAMESPACE
 			const float level = Tsunami_Wave.baseY + Tsunami_Wave.rise + Tsunami_Wave.extra;
 			if (!Tsunami_FloodOn || Tsunami_FloodY < level)
 				Tsunami_StartFloodEvent(level, TSUNAMI_TIDE_PEAK_Y, true, TSUNAMI_TIDE_PEAK_SECS, 0.0f);
+			Tsunami_FloodFromWave = true;
 			Tsunami_Wave.converted = true;
 			// Siatka fali jest już daleko (i niewidoczna) - koniec fali.
 			Tsunami_StopWave();
@@ -1029,6 +1040,320 @@ namespace GOTHIC_NAMESPACE
 		Tsunami_HookCalls++;
 	}
 
+	// ------------------------------------------------------------------
+	// Pływające przedmioty: beczki, skrzynki, kosze, deski, ławy, łódki.
+	// W Khorinis prawie wszystko poza budynkami i ziemią to osobne obiekty
+	// (zCVob), które da się przesuwać; w siatkę świata wtopione są tylko
+	// części mapy (zCVobLevelCompo) - m.in. kadłub Esmeraldy.
+	// Na początku zdarzenia wybieramy obiekty po nazwie modelu i rozmiarze.
+	// Każdy zaczyna pływać, gdy woda sięgnie jego "linii wodnej", unosi się
+	// z nią (także na grzbiecie fali) i lekko kołysze; pod dachem zatrzymuje
+	// się na suficie. Po powodzi osiada w tym samym miejscu i wraca do
+	// dokładnie tej samej pozycji. Łódki w porcie to movery (same się
+	// kołyszą z klatek kluczowych) - przesuwamy je razem z ich klatkami.
+	// ------------------------------------------------------------------
+	struct TsunamiFloater
+	{
+		zCVob*     vob      = nullptr;
+		zCMover*   mover    = nullptr;
+		zMAT4      trafo0;
+		zCPolygon* ground0  = nullptr; // podłoże z miejsca startu (do oświetlenia w GD3D11)
+		float      floatY   = 0.0f;    // poziom wody, przy którym zaczyna pływać
+		float      maxLift  = 0.0f;    // ile może się unieść (sufit nad nim)
+		float      lift     = 0.0f;    // o ile jest teraz uniesiony
+		float      phase    = 0.0f;
+		float      lastTime = 0.0f;
+		bool       boat     = false;
+		std::vector<zVEC3> keys0;      // mover: pozycje klatek kluczowych
+	};
+	static std::vector<TsunamiFloater> Tsunami_Floaters;
+	static std::unordered_map<zCVob*, zCPolygon*> Tsunami_FloaterGround;
+	static bool  Tsunami_FloatersScanned = false;
+	static float Tsunami_FloatClock      = 0.0f;
+	static int   Tsunami_FloatingNow     = 0;
+
+	static const float TSUNAMI_FLOAT_SCAN_RADIUS = 80000.0f; // obiekty do 800 m od bohatera
+	static const float TSUNAMI_FLOAT_NEAR        = 20000.0f; // bliżej niż 200 m: co klatkę, dalej co 0,25 s
+	static const float TSUNAMI_FLOAT_UP_SPEED    = 400.0f;   // cm/s
+	static const float TSUNAMI_FLOAT_DOWN_SPEED  = 250.0f;   // cm/s
+	static const float TSUNAMI_FLOAT_BOB         = 8.0f;     // kołysanie góra-dół (cm)
+	static const float TSUNAMI_FLOAT_TILT        = 0.06f;    // przechył (rad, ok. 3,5 stopnia)
+
+	static const char* const TSUNAMI_FLOAT_PROPS[] = {
+		"BARREL", "FASS", "CRATE", "KISTE", "_BOX", "CHEST", "BASKET", "SACK",
+		"PLANK", "BRETT", "BUCKET", "EIMER", "BENCH", "CHAIR", "STOOL", "TABLE", nullptr };
+	static const char* const TSUNAMI_FLOAT_BOATS[] = { "BOAT", "SHIP", nullptr };
+	static const char* const TSUNAMI_FLOAT_EXCLUDE[] = {
+		"STABLE", "STAIRS", "NAVROOM", "MAST", "WRECK", "PART_", nullptr };
+
+	static bool Tsunami_NameHas(const char* name, const char* const* words)
+	{
+		for (; *words; ++words)
+			if (strstr(name, *words))
+				return true;
+		return false;
+	}
+
+	// Ile miejsca nad obiektem: promień w górę do najbliższego sufitu / dachu.
+	static float Tsunami_RoomAbove(zCWorld* world, const zVEC3& top)
+	{
+		const zVEC3 start(top[0], top[1] + 5.0f, top[2]);
+		const zVEC3 ray(0.0f, 8000.0f, 0.0f);
+		if (world->TraceRayNearestHit(start, ray, (zCVob*)nullptr,
+			zTRACERAY_VOB_IGNORE | zTRACERAY_STAT_POLY | zTRACERAY_POLY_2SIDED) && world->traceRayReport.foundHit)
+			return (std::max)(world->traceRayReport.foundIntersection[1] - top[1] - 10.0f, 0.0f);
+		return 1.0e9f;
+	}
+
+	static void Tsunami_ScanFloaters(zCWorld* world)
+	{
+		Tsunami_FloatersScanned = true;
+		if (!world || !player)
+			return;
+		const zVEC3 hero = player->GetPositionWorld();
+		const float sea = Tsunami_SeaLevelKnown ? Tsunami_SeaLevel : Tsunami_FloodStartY;
+
+		// Przejście po drzewie obiektów świata (bez rekurencji).
+		zCTree<zCVob>* node = world->globalVobTree.firstChild;
+		while (node)
+		{
+			zCVob* vob = node->data;
+			if (vob && vob->visual && vob->homeWorld == world)
+			{
+				zCClassDef* cls = vob->_GetClassDef();
+				const bool isMover = cls == zCMover::classDef;
+				if (cls == zCVob::classDef || isMover)
+				{
+					const zVEC3 pos = vob->GetPositionWorld();
+					const float dx = pos[0] - hero[0], dz = pos[2] - hero[2];
+					const zTBBox3D& bb = vob->bbox3D;
+					const float sizeX = bb.maxs[0] - bb.mins[0], sizeZ = bb.maxs[2] - bb.mins[2];
+					const float sizeH = (std::max)(sizeX, sizeZ), height = bb.maxs[1] - bb.mins[1];
+
+					if (dx * dx + dz * dz < TSUNAMI_FLOAT_SCAN_RADIUS * TSUNAMI_FLOAT_SCAN_RADIUS
+						&& bb.mins[1] < TSUNAMI_TIDE_PEAK_Y && height > 1.0f)
+					{
+						zSTRING vname = vob->visual->GetVisualName();
+						vname.Upper();
+						const char* name = vname.ToChar();
+						if (name && !Tsunami_NameHas(name, TSUNAMI_FLOAT_EXCLUDE))
+						{
+							const bool boat = Tsunami_NameHas(name, TSUNAMI_FLOAT_BOATS) && sizeH >= 300.0f && sizeH <= 3000.0f;
+							const bool prop = !isMover && Tsunami_NameHas(name, TSUNAMI_FLOAT_PROPS) && sizeH <= 500.0f && height <= 400.0f;
+							if (boat || prop)
+							{
+								TsunamiFloater f;
+								f.vob = vob;
+								f.mover = isMover ? static_cast<zCMover*>(vob) : nullptr;
+								f.trafo0 = vob->trafoObjToWorld;
+								f.ground0 = vob->groundPoly;
+								f.boat = boat;
+								f.phase = (rand() / (float)RAND_MAX) * 6.2832f;
+								if (boat && bb.mins[1] < sea)
+									f.floatY = sea; // już pływa na morzu
+								else
+									f.floatY = bb.mins[1] + (std::min)((std::max)(height * 0.35f, 10.0f), boat ? 100.0f : 60.0f);
+								f.floatY = (std::max)(f.floatY, sea + 5.0f); // przy zwykłym morzu nic się nie rusza
+								f.maxLift = Tsunami_RoomAbove(world, zVEC3((bb.mins[0] + bb.maxs[0]) * 0.5f, bb.maxs[1], (bb.mins[2] + bb.maxs[2]) * 0.5f));
+								if (f.mover)
+									for (int k = 0; k < f.mover->keyframeList.GetNum(); k++)
+										f.keys0.push_back(f.mover->keyframeList[k].pos);
+								Tsunami_Floaters.push_back(f);
+							}
+						}
+					}
+				}
+			}
+
+			// następny węzeł: dziecko, rodzeństwo albo rodzeństwo przodka
+			if (node->firstChild)
+				node = node->firstChild;
+			else
+			{
+				while (node && !node->next)
+					node = node->parent;
+				node = node ? node->next : nullptr;
+			}
+		}
+	}
+
+	// Ustawia obiekt na uniesieniu 'lift' z kołysaniem (bez kolizji w trakcie).
+	static void Tsunami_PlaceFloater(TsunamiFloater& f, float lift, float bobY, float tiltX, float tiltZ)
+	{
+		zCVob* vob = f.vob;
+		const bool collStat = vob->collDetectionStatic, collDyn = vob->collDetectionDynamic;
+		if (collStat) vob->SetCollDetStat(FALSE);
+		if (collDyn)  vob->SetCollDetDyn(FALSE);
+
+		if (f.mover)
+		{
+			// Mover sam liczy pozycję z klatek kluczowych: przesuwamy klatki
+			// i bieżącą pozycję o tyle, o ile zmieniło się uniesienie.
+			const float delta = lift - f.lift;
+			for (int k = 0; k < f.mover->keyframeList.GetNum() && k < (int)f.keys0.size(); k++)
+				f.mover->keyframeList[k].pos[1] = f.keys0[k][1] + lift;
+			zVEC3 pos = vob->GetPositionWorld();
+			pos[1] += delta;
+			vob->SetPositionWorld(pos);
+		}
+		else
+		{
+			// Obrót o przechył (w osiach świata) nałożony na pierwotną orientację.
+			const float cx = cosf(tiltX), sx = sinf(tiltX), cz = cosf(tiltZ), sz = sinf(tiltZ);
+			const float r[3][3] = { // Rx * Rz
+				{ cz,       -sz,      0.0f },
+				{ cx * sz,  cx * cz, -sx   },
+				{ sx * sz,  sx * cz,  cx   } };
+			zMAT4 m = f.trafo0;
+			for (int col = 0; col < 3; col++)
+				for (int row = 0; row < 3; row++)
+					m[row][col] = r[row][0] * f.trafo0[0][col] + r[row][1] * f.trafo0[1][col] + r[row][2] * f.trafo0[2][col];
+			m[1][3] = f.trafo0[1][3] + lift + bobY;
+			vob->SetTrafoObjToWorld(m);
+		}
+		f.lift = lift;
+
+		if (collStat) vob->SetCollDetStat(TRUE);
+		if (collDyn)  vob->SetCollDetDyn(TRUE);
+	}
+
+	// Wszystko na pierwotne miejsca (zapis gry, koniec zdarzenia).
+	static void Tsunami_ParkFloaters()
+	{
+		for (TsunamiFloater& f : Tsunami_Floaters)
+			if (f.vob && f.vob->homeWorld && (f.lift != 0.0f || !f.mover))
+			{
+				if (f.mover)
+					Tsunami_PlaceFloater(f, 0.0f, 0.0f, 0.0f, 0.0f);
+				else
+				{
+					const bool collStat = f.vob->collDetectionStatic, collDyn = f.vob->collDetectionDynamic;
+					if (collStat) f.vob->SetCollDetStat(FALSE);
+					if (collDyn)  f.vob->SetCollDetDyn(FALSE);
+					f.vob->SetTrafoObjToWorld(f.trafo0);
+					if (collStat) f.vob->SetCollDetStat(TRUE);
+					if (collDyn)  f.vob->SetCollDetDyn(TRUE);
+					f.lift = 0.0f;
+				}
+			}
+	}
+
+	static void Tsunami_UpdateFloaters()
+	{
+		Tsunami_FloatingNow = 0;
+		if (!ogame || !ztimer || !player)
+			return;
+		zCWorld* world = ogame->GetGameWorld();
+		if (!world)
+			return;
+
+		const bool water = Tsunami_AnyWater();
+		if (water && !Tsunami_FloatersScanned)
+		{
+			Tsunami_ScanFloaters(world);
+			for (const TsunamiFloater& f : Tsunami_Floaters)
+				Tsunami_FloaterGround[f.vob] = f.ground0;
+		}
+		if (Tsunami_Floaters.empty())
+		{
+			if (!water)
+				Tsunami_FloatersScanned = false;
+			return;
+		}
+
+		Tsunami_FloatClock += ztimer->frameTimeFloatSecs;
+		const float now = Tsunami_FloatClock;
+		const zVEC3 hero = player->GetPositionWorld();
+		bool anyLifted = false;
+
+		for (TsunamiFloater& f : Tsunami_Floaters)
+		{
+			if (!f.vob || f.vob->homeWorld != world)
+				continue;
+			const float x = f.trafo0[0][3], z = f.trafo0[2][3];
+			const float dx = x - hero[0], dz = z - hero[2];
+			const bool isNear = dx * dx + dz * dz < TSUNAMI_FLOAT_NEAR * TSUNAMI_FLOAT_NEAR;
+			if (!isNear && now - f.lastTime < 0.25f)
+			{
+				anyLifted |= f.lift > 0.0f;
+				continue;
+			}
+			const float dt = (std::min)(now - f.lastTime, 1.0f);
+			f.lastTime = now;
+
+			float waterY = -1.0e9f;
+			const float target = (water && Tsunami_WaterHeightAt(x, z, waterY))
+				? (std::min)((std::max)(waterY - f.floatY, 0.0f), f.maxLift) : 0.0f;
+			float lift = f.lift;
+			if (target > lift)
+				lift = (std::min)(target, lift + TSUNAMI_FLOAT_UP_SPEED * dt);
+			else
+				lift = (std::max)(target, lift - TSUNAMI_FLOAT_DOWN_SPEED * dt);
+
+			if (lift <= 0.0f && f.lift <= 0.0f)
+				continue; // leży na swoim miejscu
+
+			// Kołysanie rośnie z głębokością pod obiektem (pierwsze 0,5 m).
+			const float k = (std::min)(lift / 50.0f, 1.0f);
+			const float bob  = f.mover ? 0.0f : sinf(now * 1.3f + f.phase) * TSUNAMI_FLOAT_BOB * k;
+			const float tilt = f.boat ? 0.4f : 1.0f;
+			const float tx = sinf(now * 0.9f + f.phase) * TSUNAMI_FLOAT_TILT * tilt * k;
+			const float tz = sinf(now * 1.1f + f.phase * 1.7f) * TSUNAMI_FLOAT_TILT * tilt * k;
+			if (lift <= 0.0f)
+				Tsunami_PlaceFloater(f, 0.0f, 0.0f, 0.0f, 0.0f);
+			else
+				Tsunami_PlaceFloater(f, lift, bob, tx, tz);
+
+			if (f.lift > 0.0f)
+			{
+				anyLifted = true;
+				Tsunami_FloatingNow++;
+			}
+		}
+
+		// Po zdarzeniu, gdy wszystko osiadło: dokładnie pierwotne pozycje i koniec.
+		if (!water && !anyLifted)
+		{
+			Tsunami_ParkFloaters();
+			Tsunami_Floaters.clear();
+			Tsunami_FloaterGround.clear();
+			Tsunami_FloatersScanned = false;
+		}
+	}
+
+	// Ciemna woda: GD3D11 rysuje nasze siatki jak zwykłe obiekty i całą
+	// siatkę oświetla jednym kolorem - światłem wielokąta "pod" punktem
+	// zaczepienia (zCVob::groundPoly, liczony w CalcGroundPoly promieniem
+	// w dół przy każdym ruchu). Nad dnem morza, pod dachem czy w zaułku
+	// cała tafla robiła się szaro-czarna. Dla naszych siatek nie ma
+	// "podłoża": groundPoly = nullptr, a GD3D11 bierze wtedy pełne światło.
+	void __fastcall zCVob_CalcGroundPoly(zCVob* self, void* edx);
+	auto Hook_zCVob_CalcGroundPoly = Union::CreateHook(
+		SIGNATURE_OF(&zCVob::CalcGroundPoly),
+		&zCVob_CalcGroundPoly,
+		Union::HookType::Hook_Detours);
+
+	void __fastcall zCVob_CalcGroundPoly(zCVob* self, void* edx)
+	{
+		if (self && (self == Tsunami_SurfaceVob || self == Tsunami_Wave.vob))
+		{
+			self->groundPoly = nullptr;
+			return;
+		}
+		// Pływający przedmiot: oświetlenie jak w miejscu, gdzie stał
+		// (nad wodą promień trafiałby w ciemne dno).
+		if (!Tsunami_FloaterGround.empty())
+		{
+			auto it = Tsunami_FloaterGround.find(self);
+			if (it != Tsunami_FloaterGround.end())
+			{
+				self->groundPoly = it->second;
+				return;
+			}
+		}
+		Hook_zCVob_CalcGroundPoly(self, edx);
+	}
+
 	// Kamera w oryginale włącza niebieski filtr "pod wodą", gdy bohater ma
 	// waterLevel == 2, a wyłącza go dopiero przy waterLevel == 0 (wyjście
 	// z wody). W powodzi bohater przy powierzchni dalej ma waterLevel == 2,
@@ -1084,6 +1409,13 @@ namespace GOTHIC_NAMESPACE
 	// "najbliższy suchy" punkt i stawali jeden w drugim.
 	static std::unordered_map<zCWaypoint*, int>     Tsunami_WpLoad;
 	static std::unordered_map<oCNpc*, zCWaypoint*>  Tsunami_NpcTarget;
+
+	// Śledzenie NPC wchodzących do świata (opis przy Tsunami_UpdateNpcs).
+	static std::unordered_set<oCNpc*> Tsunami_InWorldPrev; // NPC w świecie w poprzedniej klatce
+	static std::unordered_set<oCNpc*> Tsunami_InWorldNow;
+	static bool Tsunami_InWorldTracked = false;
+	static std::unordered_map<oCNpc*, DWORD> Tsunami_Newcomers;  // wstawieni do świata już po fali: kiedy
+	static std::unordered_set<oCNpc*> Tsunami_PendingRelease;    // uciekali, gdy zdjęto ich ze świata
 	static const float TSUNAMI_WP_CROWD_PENALTY = 600.0f; // +6 m "odległości" za każdą osobę już w drodze
 	static const float TSUNAMI_WP_RANDOM        = 300.0f; // do 3 m losowości, żeby grupy się rozchodziły
 
@@ -1103,11 +1435,13 @@ namespace GOTHIC_NAMESPACE
 		return level + 100.0f;
 	}
 
-	static zCWaypoint* Tsunami_FindDryWaypoint(zCWorld* world, const zVEC3& from)
+	// minY: dodatkowy wymóg wysokości (np. szczyt powodzi - schronienie,
+	// które zostanie suche do końca zdarzenia).
+	static zCWaypoint* Tsunami_FindDryWaypoint(zCWorld* world, const zVEC3& from, float minY = -1.0e9f)
 	{
 		if (!world || !world->wayNet)
 			return nullptr;
-		const float safe = Tsunami_SafeLevel();
+		const float safe = (std::max)(Tsunami_SafeLevel(), minY);
 
 		const float maxDist2 = 15000.0f * 15000.0f; // 150 m
 		zCWaypoint* bestDry = nullptr;
@@ -1465,6 +1799,10 @@ namespace GOTHIC_NAMESPACE
 		Tsunami_WpLoad.clear();
 		Tsunami_NpcTarget.clear();
 		Tsunami_Panic.clear();
+		Tsunami_InWorldPrev.clear();
+		Tsunami_InWorldNow.clear();
+		Tsunami_InWorldTracked = false;
+		Tsunami_Newcomers.clear();
 
 		if (Tsunami_NpcLastOrder.empty() || !ogame)
 		{
@@ -1480,10 +1818,14 @@ namespace GOTHIC_NAMESPACE
 			for (zCListSort<oCNpc>* node = world->voblist_npcs->next; node; node = node->next)
 			{
 				oCNpc* npc = node->data;
-				if (!npc || !Tsunami_NpcLastOrder.count(npc) || !npc->homeWorld || npc->IsDead())
+				if (!npc || !Tsunami_NpcLastOrder.count(npc) || npc->IsDead())
 					continue;
-				if (Tsunami_IsTalkingToHero(npc))
+				// Poza światem albo w rozmowie: zajmiemy się nim, gdy wróci / skończy.
+				if (!npc->homeWorld || Tsunami_IsTalkingToHero(npc))
+				{
+					Tsunami_PendingRelease.insert(npc);
 					continue;
+				}
 				if (Tsunami_IsFleeing(npc) || Tsunami_InState(npc, "ZS_PRAY_INNOS"))
 				{
 					npc->ClearEM();
@@ -1540,6 +1882,117 @@ namespace GOTHIC_NAMESPACE
 		}
 	}
 
+	// ------------------------------------------------------------------
+	// NPC poza zasięgiem bohatera.
+	// Gothic trzyma w świecie tylko NPC w promieniu 45 m od kamery
+	// (oCSpawnManager: wstawia bliżej niż 45 m, zdejmuje dalej niż 50 m).
+	// Reszta "nie żyje": fala ich nie widzi, a gdy bohater wraca, silnik
+	// wstawia ich na miejsce z planu dnia - kowal znów kuje w zalanym mieście.
+	//  1) Na czas zdarzenia zasięg rośnie do 150 m.
+	//  2) Kto jest w świecie, a fala już przeszła przez jego miejsce (albo
+	//     trwa powódź po fali), "wie" o tsunami: ucieka do schronienia, które
+	//     zostanie suche do końca powodzi. Jeśli właśnie został wstawiony do
+	//     świata, a schronienie jest w zasięgu - pojawia się od razu tam
+	//     (uciekł, zanim przyszliśmy).
+	//  3) Kogo zdjęto ze świata w trakcie ucieczki, po opadnięciu wody
+	//     wraca do zajęć, gdy znowu się pojawi.
+	// ------------------------------------------------------------------
+	static const float TSUNAMI_EVENT_INSERT_RANGE = 15000.0f; // 150 m
+	static const float TSUNAMI_EVENT_REMOVE_RANGE = 16000.0f; // 160 m
+	static const DWORD TSUNAMI_BEAM_WINDOW_MS     = 2000;     // teleport tylko tuż po wstawieniu do świata
+	static bool  Tsunami_RangesRaised    = false;
+	static float Tsunami_OrigInsertRange = 4500.0f;
+	static float Tsunami_OrigRemoveRange = 5000.0f;
+
+	static int Tsunami_LateAware = 0; // ilu "spóźnionych" dostało ucieczkę (debug)
+	static int Tsunami_Beamed    = 0; // ilu z nich pojawiło się od razu w schronieniu (debug)
+
+	static void Tsunami_SetEventSpawnRange(bool on)
+	{
+		if (on == Tsunami_RangesRaised)
+			return;
+		if (on)
+		{
+			Tsunami_OrigInsertRange = oCSpawnManager::GetInsertRange();
+			Tsunami_OrigRemoveRange = oCSpawnManager::GetRemoveRange();
+			oCSpawnManager::SetInsertRange((std::max)(Tsunami_OrigInsertRange, TSUNAMI_EVENT_INSERT_RANGE));
+			oCSpawnManager::SetRemoveRange((std::max)(Tsunami_OrigRemoveRange, TSUNAMI_EVENT_REMOVE_RANGE));
+		}
+		else
+		{
+			oCSpawnManager::SetInsertRange(Tsunami_OrigInsertRange);
+			oCSpawnManager::SetRemoveRange(Tsunami_OrigRemoveRange);
+		}
+		Tsunami_RangesRaised = on;
+	}
+
+	// Czy w tym miejscu już "wiadomo" o tsunami: czoło fali przeszło
+	// albo trwa powódź przyniesiona przez falę.
+	static bool Tsunami_KnowsAboutWave(const zVEC3& pos)
+	{
+		if (Tsunami_FloodOn && Tsunami_FloodFromWave)
+			return true;
+		if (!Tsunami_Wave.active || Tsunami_Wave.converted)
+			return false;
+		const float dx = pos[0] - Tsunami_Wave.originX, dz = pos[2] - Tsunami_Wave.originZ;
+		return dx * Tsunami_Wave.dirX + dz * Tsunami_Wave.dirZ <= Tsunami_WaveFront();
+	}
+
+	// Schronienie ma być suche do końca zdarzenia: ponad szczytem powodzi.
+	static const float TSUNAMI_REFUGE_Y = TSUNAMI_TIDE_PEAK_Y + 100.0f;
+
+	static void Tsunami_LateReaction(oCNpc* npc, oCWorld* world, bool canBeam)
+	{
+		zCWaypoint* wp = nullptr;
+		auto old = Tsunami_NpcTarget.find(npc);
+		if (old != Tsunami_NpcTarget.end() && old->second && old->second->pos[1] > TSUNAMI_REFUGE_Y)
+			wp = old->second; // to samo schronienie co przed zniknięciem
+		if (!wp)
+			wp = Tsunami_FindDryWaypoint(world, npc->GetPositionWorld(), TSUNAMI_REFUGE_Y);
+		if (!wp)
+			return;
+		Tsunami_LateAware++;
+
+		// Teleport tylko do suchego miejsca i tylko w zasięgu wstawiania -
+		// dalej silnik od razu zdjąłby go ze świata i wstawił z powrotem
+		// na miejsce z planu dnia (pętla).
+		if (canBeam && player && wp->pos[1] > Tsunami_SafeLevel())
+		{
+			const zVEC3 hero = player->GetPositionWorld();
+			const float dx = wp->pos[0] - hero[0], dz = wp->pos[2] - hero[2];
+			const float limit = oCSpawnManager::GetInsertRange() - 1000.0f;
+			if (dx * dx + dz * dz < limit * limit && npc->BeamTo(wp->name))
+				Tsunami_Beamed++;
+		}
+		Tsunami_SendToWaypoint(npc, wp);
+	}
+
+	// Po zdarzeniu: kto uciekał w chwili zdjęcia ze świata, po powrocie
+	// do świata wraca do planu dnia.
+	static void Tsunami_ProcessPendingRelease()
+	{
+		if (Tsunami_PendingRelease.empty() || !ogame)
+			return;
+		oCWorld* world = ogame->GetGameWorld();
+		if (!world || !world->voblist_npcs)
+			return;
+		for (zCListSort<oCNpc>* node = world->voblist_npcs->next; node; node = node->next)
+		{
+			oCNpc* npc = node->data;
+			if (!npc || !npc->homeWorld)
+				continue;
+			auto it = Tsunami_PendingRelease.find(npc);
+			if (it == Tsunami_PendingRelease.end() || Tsunami_IsTalkingToHero(npc))
+				continue;
+			if (!npc->IsDead() && (Tsunami_IsFleeing(npc) || Tsunami_InState(npc, "ZS_PRAY_INNOS")))
+			{
+				npc->ClearEM();
+				npc->state.ClearAIState();
+			}
+			Tsunami_PendingRelease.erase(it);
+		}
+	}
+
 	static void Tsunami_UpdateNpcs()
 	{
 		Tsunami_NpcFleeing = 0;
@@ -1547,9 +2000,12 @@ namespace GOTHIC_NAMESPACE
 
 		if (!Tsunami_AnyWater() || !ogame)
 		{
+			Tsunami_SetEventSpawnRange(false);
 			Tsunami_ReleaseNpcs();
+			Tsunami_ProcessPendingRelease();
 			return;
 		}
+		Tsunami_SetEventSpawnRange(true);
 
 		oCWorld* world = ogame->GetGameWorld();
 		if (!world || !world->voblist_npcs)
@@ -1569,14 +2025,49 @@ namespace GOTHIC_NAMESPACE
 
 			// NPC daleko od bohatera są zdejmowani ze świata (homeWorld == nullptr),
 			// ale zostają na liście - nie ruszamy ich.
-			if (!npc->homeWorld || npc->IsDead())
+			if (!npc->homeWorld)
 				continue;
 
+			// Właśnie wstawiony do świata (silnik postawił go na miejscu z planu
+			// dnia i zaczął plan od nowa): zapominamy jego dawną reakcję.
+			Tsunami_InWorldNow.insert(npc);
+			if (Tsunami_InWorldTracked && !Tsunami_InWorldPrev.count(npc))
+			{
+				Tsunami_Panic.erase(npc);
+				if (Tsunami_KnowsAboutWave(npc->GetPositionWorld()))
+					Tsunami_Newcomers[npc] = now;
+			}
+
+			if (npc->IsDead())
+				continue;
 			oCAniCtrl_Human* ai = npc->anictrl;
 			if (!ai || !ai->world)
 				continue;
 			if (Tsunami_IsTalkingToHero(npc))
 				continue;
+
+			// Fala już tu była, a ten NPC jeszcze nie reagował (był poza
+			// światem albo pominięty) - ucieka do schronienia.
+			auto newcomer = Tsunami_Newcomers.find(npc);
+			const bool isNewcomer = newcomer != Tsunami_Newcomers.end();
+			if (npc->IsHuman() && (isNewcomer || !Tsunami_NpcLastOrder.count(npc)) && Tsunami_KnowsAboutWave(npc->GetPositionWorld()))
+			{
+				if (ai->feetY >= TSUNAMI_REFUGE_Y)
+				{
+					// stoi wyżej niż sięgnie woda - może dalej robić swoje
+					if (isNewcomer)
+						Tsunami_Newcomers.erase(newcomer);
+				}
+				else if (Tsunami_NpcOrdersFrame < 6)
+				{
+					const bool canBeam = isNewcomer && now - newcomer->second < TSUNAMI_BEAM_WINDOW_MS;
+					if (isNewcomer)
+						Tsunami_Newcomers.erase(newcomer);
+					Tsunami_NpcLastOrder[npc] = now;
+					Tsunami_LateReaction(npc, world, canBeam);
+					continue;
+				}
+			}
 
 			const bool fleeing = Tsunami_IsFleeing(npc);
 			if (fleeing)
@@ -1613,6 +2104,10 @@ namespace GOTHIC_NAMESPACE
 
 			Tsunami_OrderFlee(npc, world);
 		}
+
+		Tsunami_InWorldPrev.swap(Tsunami_InWorldNow);
+		Tsunami_InWorldNow.clear();
+		Tsunami_InWorldTracked = true;
 	}
 
 	static void Tsunami_HandleKeys()
@@ -1756,10 +2251,12 @@ namespace GOTHIC_NAMESPACE
 
 		char line7[256];
 		snprintf(line7, sizeof(line7),
-			"PANIKA: %s=%d  %s=%d  %s=%d  %s=%d  %s=%d",
+			"PANIKA: %s=%d  %s=%d  %s=%d  %s=%d  %s=%d  | spawn %.0f m  spoznieni=%d (teleport %d)  czeka na powrot=%d  | plywa %d/%d",
 			TSUNAMI_REACTION_NAMES[0], Tsunami_ReactionCount[0], TSUNAMI_REACTION_NAMES[1], Tsunami_ReactionCount[1],
 			TSUNAMI_REACTION_NAMES[2], Tsunami_ReactionCount[2], TSUNAMI_REACTION_NAMES[3], Tsunami_ReactionCount[3],
-			TSUNAMI_REACTION_NAMES[4], Tsunami_ReactionCount[4]);
+			TSUNAMI_REACTION_NAMES[4], Tsunami_ReactionCount[4],
+			oCSpawnManager::GetInsertRange() / 100.0f, Tsunami_LateAware, Tsunami_Beamed, (int)Tsunami_PendingRelease.size(),
+			Tsunami_FloatingNow, (int)Tsunami_Floaters.size());
 		screen->Print(100, 1400, zSTRING(line7));
 	}
 
@@ -1789,6 +2286,8 @@ namespace GOTHIC_NAMESPACE
 
 	void Game_SaveBegin()
 	{
+		// W zapisie przedmioty mają stać na swoich miejscach (powodzi zapis nie pamięta).
+		Tsunami_ParkFloaters();
 
 	}
 
@@ -1810,6 +2309,16 @@ namespace GOTHIC_NAMESPACE
 		Tsunami_NpcTarget.clear();
 		Tsunami_WpLoad.clear();
 		Tsunami_Panic.clear();
+		Tsunami_InWorldPrev.clear();
+		Tsunami_InWorldNow.clear();
+		Tsunami_InWorldTracked = false;
+		Tsunami_Newcomers.clear();
+		Tsunami_PendingRelease.clear();
+		Tsunami_Floaters.clear(); // obiekty starego świata - nie ruszamy ich
+		Tsunami_FloaterGround.clear();
+		Tsunami_FloatersScanned = false;
+		Tsunami_FloodFromWave = false;
+		Tsunami_SetEventSpawnRange(false);
 		Tsunami_DestroySurface();
 		Tsunami_PolyWorld = nullptr;
 		Tsunami_WaterPoly = nullptr;
