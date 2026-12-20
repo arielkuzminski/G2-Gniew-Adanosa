@@ -62,6 +62,10 @@ Pomysł zrodził się z modów CLEO do *GTA San Andreas*, w których poziom morz
   </tr>
 </table>
 
+<img src="docs/screenshots/khorinis-pod-woda.jpg" alt="Całe Khorinis pod wodą, widok ze wzgórza" width="100%">
+
+<p align="center"><sub><i>Szczyt powodzi. Nad wodę wystają już tylko sztandary i dachy, a w oddali maszty statku paladynów.</i></sub></p>
+
 ## Co robi mod
 
 ### 🌊 Fala tsunami
