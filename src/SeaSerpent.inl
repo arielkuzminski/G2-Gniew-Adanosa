@@ -152,12 +152,17 @@
 	{
 		const int maxHp = hero->GetAttribute(NPC_ATR_HITPOINTSMAX);
 		const int dmg = 25 + maxHp * 15 / 100;
+		// Uwaga: oCNpc::IsDead() to tylko "HP <= 0" - po odjęciu HP zwraca już
+		// prawdę, więc o tym, czy zabić, decyduje stan sprzed ugryzienia
+		// (wcześniej DoDie nie było wołane i bohater z 0 HP płynął dalej).
+		const bool wasAlive = hero->GetAttribute(NPC_ATR_HITPOINTS) > 0;
 		hero->ChangeAttribute(NPC_ATR_HITPOINTS, -dmg); // tryb boga / nieśmiertelność - bez obrażeń
 		Tsunami_Serpent.lastDamage = dmg;
-		if (hero->GetAttribute(NPC_ATR_HITPOINTS) <= 0 && !hero->IsDead())
+		if (wasAlive && hero->GetAttribute(NPC_ATR_HITPOINTS) <= 0)
 		{
 			const bool inWater = hero->anictrl && hero->anictrl->waterLevel == 2;
 			hero->DoDie(nullptr);
+			Tsunami_LogEvent("WAZ zabil bohatera (w wodzie: %s)", inWater ? "tak" : "nie");
 			// Silnik odtwarza śmierć dopiero, gdy postać "stoi" (oCAniCtrl_Human::IsDead
 			// czeka na IsStanding) - martwy pływak płynąłby dalej do brzegu. Animacja
 			// tonięcia jest jednym z wyjątków IsDead: ciało od razu idzie pod wodę.

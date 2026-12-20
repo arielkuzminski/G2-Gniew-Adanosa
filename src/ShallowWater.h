@@ -105,6 +105,8 @@ static const float TSUNAMI_SWE_DAMP     = 0.05f;   // tłumienie liniowe (1/s) -
 static const float TSUNAMI_SWE_FRICTION = 0.01f;   // tarcie o dno (kwadratowe, bezwymiarowe)
 static const float TSUNAMI_SWE_CALM     = 10.0f;   // woda z mapy do 10 cm nad spoczynkiem = spokojna
 static const int   TSUNAMI_SWE_INDOOR_R = 6;       // w budynku: woda z komórek w promieniu 6 (12 m)
+static const float TSUNAMI_SWE_INDOOR_FILL  = 35.0f; // cm/s: tak szybko woda wlewa się do budynku
+static const float TSUNAMI_SWE_INDOOR_DRAIN = 20.0f; // cm/s: tak szybko z niego uchodzi
 static const float TSUNAMI_SWE_TAU_WAVE = 0.15f;   // fala nad morzem: ścisłe śledzenie kształtu (s)
 static const float TSUNAMI_SWE_TAU_SEA  = 0.8f;    // pas morski bez fali (s)
 static const float TSUNAMI_SWE_TAU_EDGE = 2.0f;    // brzegi siatki i morze przy przypływie (s)
@@ -127,6 +129,7 @@ public:
 	std::vector<uint8_t> keep; // 1 = stała woda z mapy (morze, staw): bez wsiąkania, nie liczy się jako ląd
 	std::vector<float>   rest; // spokojne lustro wody z mapy (gdzie keep), do renderDepth
 	std::vector<float>   floorLow; // pod dachem / nawisem: najniższa podłoga (-1e9 = komórka bez dachu)
+	std::vector<float>   indoor;   // poziom wody w budynku (stan): wlewa się drzwiami stopniowo, -1e9 = sucho
 
 	// Strefy wymuszania (relaksacja do poziomu docelowego).
 	std::vector<int>     forceIdx;
@@ -148,6 +151,7 @@ public:
 		d = depthIn;
 		d.resize(n, 0.0f);
 		fL.assign(n, 0.0f); fR.assign(n, 0.0f); fD.assign(n, 0.0f); fU.assign(n, 0.0f);
+		indoor.assign(n, -1.0e9f);
 		for (TsunamiSweOutput& o : out)
 		{
 			o.surface.assign(n, 0.0f);
@@ -589,12 +593,45 @@ private:
 		for (int x = 0; x < W; x++)
 			MaxFilter(wetSurf + x, H, W, TSUNAMI_SWE_INDOOR_R);
 
+		// Woda w budynku nie skacze od razu do poziomu z zewnątrz (wcześniej
+		// grzbiet fali "przechodził" przez ściany): wlewa się z prędkością
+		// TSUNAMI_SWE_INDOOR_FILL i wylewa z TSUNAMI_SWE_INDOOR_DRAIN, zaczynając od podłogi.
+		const float idt = (std::min)((std::max)(p.frameDt, 0.0f), 0.1f);
+		const bool hasIndoor = indoor.size() == n;
 		int renderCells = 0, interiorCells = 0;
 		for (size_t i = 0; i < n; i++)
 		{
 			const float di = dd[i];
 			const float s = b[i] + di;
 			o.renderSurface[i] = s;
+			if (hasIndoor)
+			{
+				float& cur = indoor[i];
+				if (di >= TSUNAMI_SWE_WET)
+					cur = s; // budynek pod wodą: w środku pełno
+				else
+				{
+					const float target = wetSurf[i];
+					const float floorY = fl && fl[i] > -1.0e8f ? fl[i] : -1.0e9f;
+					if (target < -1.0e8f || floorY < -1.0e8f)
+					{
+						if (cur > -1.0e8f)
+						{
+							cur -= TSUNAMI_SWE_INDOOR_DRAIN * idt;
+							if (floorY < -1.0e8f || cur <= floorY)
+								cur = -1.0e9f;
+						}
+					}
+					else
+					{
+						if (cur < -1.0e8f)
+							cur = floorY;
+						cur = target > cur ? (std::min)(target, cur + TSUNAMI_SWE_INDOOR_FILL * idt)
+						                   : (std::max)(target, cur - TSUNAMI_SWE_INDOOR_DRAIN * idt);
+					}
+					wetSurf[i] = cur;
+				}
+			}
 			if (di >= TSUNAMI_SWE_WET)
 			{
 				o.interior[i] = -1.0e9f;

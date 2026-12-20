@@ -2622,7 +2622,13 @@ namespace GOTHIC_NAMESPACE
 								if (boat && bb.mins[1] < sea)
 									f.floatY = sea; // już pływa na morzu
 								else
-									f.floatY = bb.mins[1] + (std::min)((std::max)(height * 0.35f, 10.0f), boat ? 100.0f : 60.0f);
+									// Łódź pływa od razu; skrzynia / beczka dopiero, gdy woda sięga
+									// ponad połowę jej wysokości. Cienka, szybka warstwa wody przed
+									// ścianą fali (10-30 cm, prawie niewidoczna) unosiła je ok. 1 s
+									// przed falą, a bohater ruszał dopiero ze ścianą.
+									f.floatY = bb.mins[1] + (boat
+										? (std::min)((std::max)(height * 0.35f, 10.0f), 100.0f)
+										: (std::min)((std::max)(height * 0.55f, 40.0f), 120.0f));
 								f.floatY = (std::max)(f.floatY, sea + 5.0f); // przy zwykłym morzu nic się nie rusza
 								f.maxLift = Tsunami_RoomAbove(world, zVEC3((bb.mins[0] + bb.maxs[0]) * 0.5f, bb.maxs[1], (bb.mins[2] + bb.maxs[2]) * 0.5f));
 								if (f.mover)
