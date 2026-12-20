@@ -35,6 +35,10 @@ Pomysł zrodził się z modów CLEO do *GTA San Andreas*, w których poziom morz
 
 ## Galeria
 
+<img src="docs/screenshots/fala-nadchodzi.jpg" alt="Ściana wody nadciąga od wyjścia z portu, mieszczanie uciekają" width="100%">
+
+<p align="center"><sub><i>Nadchodzi. Nad wyjściem z portu wyrasta ściana wody, 143 m od nabrzeża. Mieszczanie już ją zauważyli i biegną w głąb miasta.</i></sub></p>
+
 <table>
   <tr>
     <td><img src="docs/screenshots/port-przed-fala.jpg" alt="Port przed falą"></td>
