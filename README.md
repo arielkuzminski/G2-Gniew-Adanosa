@@ -93,6 +93,26 @@ Strażnicy i paladyni w większości **podnoszą alarm**, zanim sami uciekną. U
 
 Podczas przypływu NPC dalej uciekają coraz wyżej i rozkładają się na różne miejsca, zamiast tłoczyć się w jednym punkcie. Kowal i cieśla porzucają robotę. Ktoś, kto akurat z Tobą rozmawia, najpierw kończy rozmowę.
 
+### 🌀 Woda 2.0: prawdziwa symulacja (nowość w v0.2.0)
+- Wokół bohatera działa **symulacja płytkiej wody** na siatce 1 × 1 km (512 × 512 pól po 2 m), liczona w osobnym wątku.
+- Fala z morza **rozbija się o budynki, płynie uliczkami**, a za domami zostaje sucho. Po powodzi woda spływa z miasta.
+- Woda **wlewa się do budynków** stopniowo, od podłogi w górę.
+- Z [naszą wersją GD3D11](#instalacja) fala i powódź są rysowane **prawdziwym shaderem wody** (D3D12), z odbiciami i pianą. Bez niej widać prostsze kafle wody.
+- <kbd>Scroll Lock</kbd> przełącza symulację i dawną falę liczoną ze wzoru.
+
+### ⛈️ Burza Adanosa
+- Gdy rusza fala, zrywa się burza: ulewa, pioruny, ciemne niebo i wzburzone morze. Wiatr i deszcz wieją w stronę lądu.
+- W czasie powodzi pada deszcz, a mgła ogranicza widoczność. Gdy woda opada, wszystko płynnie wraca do Twoich ustawień.
+
+### 🐍 Wąż morski
+- W czasie burzy w głębokiej wodzie pływa ogromny wąż morski (powiększony bagienny rekin). Wynurza grzbiet i nurkuje.
+- Gdy pływasz w głębokiej wodzie, **poluje na Ciebie**: ryczy, płynie na Ciebie i gryzie. Po 3 ugryzieniach odpływa. Uciekaj na płyciznę albo na ląd.
+- <kbd>K</kbd> przywołuje albo odsyła węża w każdej chwili.
+
+### 🛶 Pływające przedmioty
+- Beczki, skrzynie i łodzie w porcie unoszą się na wodzie i kołyszą.
+- NPC spoza zasięgu wczytywania (np. kowal czy cieśla) też dowiadują się o fali i uciekają.
+
 ## Sterowanie
 
 | Klawisz | Działanie |
@@ -103,6 +123,9 @@ Podczas przypływu NPC dalej uciekają coraz wyżej i rozkładają się na róż
 | <kbd>F10</kbd> | ręczna powódź 3 m nad stopami bohatera / wyłączenie |
 | <kbd>PgUp</kbd> / <kbd>PgDn</kbd> | ręczna powódź: poziom ±50 cm |
 | <kbd>F9</kbd> | pokaż / ukryj podgląd diagnostyczny |
+| <kbd>K</kbd> | przywołaj / odeślij węża morskiego |
+| <kbd>Scroll Lock</kbd> | woda: symulacja ↔ fala ze wzoru |
+| <kbd>prawy Ctrl</kbd> + <kbd>Scroll Lock</kbd> | dziennik diagnostyczny `System\Tsunami_debug.log` wł. / wył. |
 
 ## Instalacja
 
@@ -110,6 +133,9 @@ Podczas przypływu NPC dalej uciekają coraz wyżej i rozkładają się na róż
 - *Gothic II: Noc Kruka* w wersji 2.6;
 - [Union](https://gitlab.com/union-framework) 1.0m;
 - zalecany jest renderer [GD3D11](https://github.com/Kirides/GD3D11), bo na nim mod był testowany.
+
+> [!NOTE]
+> **Piękna woda z symulacji** wymaga naszej wersji GD3D11 (gałąź `tsunami-water`, API dynamicznej wody, backend D3D12). Ta wersja nie jest jeszcze opublikowana. Ze zwykłym GD3D11 mod działa w pełni, ale wodę z symulacji widać jako prostsze kafle.
 
 **Kroki:**
 1. Pobierz `Tsunami.vdf` z [najnowszego wydania](https://github.com/arielkuzminski/G2-Gniew-Adanosa/releases/latest) albo zbuduj go sam (patrz niżej).
@@ -147,15 +173,25 @@ Dla ciekawskich i dla tych, którzy chcą robić podobne mody.
 | Ucieczka NPC | stan AI `ZS_FLEETOWP` do suchego waypointu powyżej przewidywanego poziomu wody, z karą za tłok, żeby NPC nie stłoczyli się w jednym miejscu |
 | Panika | wiadomości `oCMsgConversation` (SVM `$ALARM`, `$RUNAWAY`, `$HELP`…), animacje `T_ALARM`, `T_POINT`, stan `ZS_PRAY_INNOS` |
 | Tryb chodu | gdy woda opadnie spod stóp, plugin przywraca zwykły chód zamiast brodzenia |
+| Symulacja wody | równania płytkiej wody metodą „wirtualnych rur” (Mei i in., 2007) na wypalonej mapie wysokości (rasteryzacja wielokątów świata, osobno dachy i podłogi pod nimi). Na otwartym morzu fala jest wymuszana dawnym profilem razem z pędem. Wyniki przechodzą do GD3D11 przez API dynamicznej wody |
+| Burza | pola `rainFX` kontrolera nieba Gothica (okno deszczu, pioruny) oraz Settings API GD3D11 (słońce, mgła, wiatr) z przywracaniem ustawień |
+| Wąż morski | zwykły vob z modelem `SWAMPSHARK.MDS` w skali 6×, bez AI. Animację przesuwamy sami (`zCModel::AdvanceAnis`), sterowanie i ugryzienia są w [`src/SeaSerpent.inl`](src/SeaSerpent.inl) |
 
-Całość jest w jednym pliku: [`src/Plugin.ipp`](src/Plugin.ipp).
+Kod: [`src/Plugin.ipp`](src/Plugin.ipp), [`src/ShallowWater.h`](src/ShallowWater.h) (solver), [`src/SeaSerpent.inl`](src/SeaSerpent.inl).
 
 ## Plany
 
 - [ ] Utonięcia i obrażenia od uderzenia fali
 - [ ] Cofnięcie się morza tuż przed nadejściem fali
 - [ ] Menu ustawień w grze
-- [ ] Symulacja płytkiej wody zamiast sztywnego profilu fali
+- [x] Symulacja płytkiej wody zamiast sztywnego profilu fali (v0.2.0)
+- [ ] Lepsza woda w budynkach (patrz *Znane ograniczenia*)
+- [ ] Rozpryski i piana przy uderzeniach fali w ściany
+- [ ] Fizyka przedmiotów (Jolt): beczki zderzające się ze ścianami i niesione prądem
+
+### Znane ograniczenia (v0.2.0)
+- Woda w budynkach jest uproszczona: poziom w środku bierze się z wody w promieniu 12 m. Siatka jest „widziana z góry”, więc łuki i bramy działają jak mur, a przy cienkich ścianach widać czasem płaski skrawek wody.
+- Czoło fali na lądzie jest w symulacji wolniejsze niż w rzeczywistości.
 
 Pełna lista pomysłów jest w [**ROADMAP.md**](ROADMAP.md).
 
